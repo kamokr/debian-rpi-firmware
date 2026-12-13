@@ -1,0 +1,9 @@
+include:
+  file: firmware-common.yaml
+
+device:
+  layer: rpi5                  # uses the v8 kernel (4K pages)
+  hostname: firmware-pi5
+
+image:
+  name: firmware-pi5

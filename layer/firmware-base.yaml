@@ -1,0 +1,14 @@
+# METABEGIN
+# X-Env-Layer-Name: firmware-base
+# X-Env-Layer-Category: firmware
+# X-Env-Layer-Desc: Product settings on top of Debian. Keeps Docker's data on
+#  storage0 across A/B updates and enables per-container memory limits.
+# X-Env-Layer-Version: 0.1.0
+# X-Env-Layer-Requires: docker-debian-trixie
+# METAEND
+---
+mmdebstrap:
+  customize-hooks:
+    # slot-shared.d/firmware-base.conf needs these directories in the image
+    - mkdir -p -m 0710 "$1/var/lib/docker"
+    - mkdir -p -m 0711 "$1/var/lib/containerd"

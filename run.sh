@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Boot the Pi 4 image in QEMU: ./run.sh [a|b|clean]
+#   a, b    slot to boot (default a)
+#   clean   delete the QEMU disk; the next run starts from a fresh image
+#
+# QEMU does not run the Pi's boot firmware. This script does its part: it loads
+# the kernel from the chosen slot and tells Linux which slot that is. Switching
+# slots with tryboot, and rollback, can only be tested on a real Pi.
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DATA="$DIR/data"
+DISK="$DATA/qemu-pi4.img"
+SSH_PORT="${SSH_PORT:-2222}"
+DISPLAY_MODE="${DISPLAY_MODE:-gtk}"   # DISPLAY_MODE=none runs without a window
+
+step() { printf '==> %s\n' "$*"; }
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+case "${1:-a}" in
+	a) BOOT_PART=2 ;;   # partition numbers of boot_a and boot_b
+	b) BOOT_PART=3 ;;
+	clean) rm -f "$DISK"; exit 0 ;;
+	*) die "usage: $0 [a|b|clean]" ;;
+esac
+
+for tool in qemu-system-aarch64 base64 dtc fdtoverlay partx mcopy; do
+	command -v "$tool" >/dev/null || die "$tool not found, see Requirements in README.md"
+done
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+if [[ ! -f "$DISK" ]]; then
+	IMAGE="$DATA/firmware-pi4.img"
+	[[ -f "$IMAGE" ]] || die "$IMAGE not found, run ./build.sh pi4 first"
+	step "Creating an 8 GB disk from $IMAGE"
+	cp --sparse=always "$IMAGE" "$DISK.part"
+	truncate -s 8G "$DISK.part"          # QEMU needs a power-of-two SD card size
+	mv "$DISK.part" "$DISK"
+fi
+
+step "Reading kernel from partition $BOOT_PART"
+OFFSET=$(( $(partx -g -o START -n "$BOOT_PART" "$DISK") * 512 ))
+mcopy -n -i "$DISK@@$OFFSET" ::boot.img "$WORK/boot.img"
+mcopy -n -i "$WORK/boot.img" ::kernel8.img ::initramfs8 ::cmdline.txt \
+	::bcm2711-rpi-4-b.dtb "$WORK/"
+
+cat > "$WORK/qemu.dts" <<E2
+/dts-v1/;
+/plugin/;
+
+/ {
+	/* Keep the Bluetooth driver away from the UART used as serial console */
+	fragment@0 {
+		target-path = "/soc/serial@7e201000/bluetooth";
+		__overlay__ { status = "disabled"; };
+	};
+
+	/* QEMU emulates the DWC2 USB controller, not the Pi 4's PCIe one */
+	fragment@1 {
+		target-path = "/soc/usb@7e980000";
+		__overlay__ { status = "okay"; };
+	};
+
+	/* QEMU connects the SD card to the older controller. Number it 0, as on a
+	   real Pi, because the image expects its system card at mmcblk0. */
+	fragment@2 {
+		target-path = "/aliases";
+		__overlay__ {
+			mmc0 = "/soc/mmcnr@7e300000";
+			mmc1 = "/emmc2bus/mmc@7e340000";
+		};
+	};
+
+	/* What the Pi firmware reports: booted from SD card (1), this partition */
+	fragment@3 {
+		target-path = "/chosen";
+		__overlay__ {
+			bootloader {
+				boot-mode = <1>;
+				partition = <$BOOT_PART>;
+				tryboot = <0>;
+			};
+		};
+	};
+};
+E2
+dtc -q -@ -I dts -O dtb -o "$WORK/qemu.dtbo" "$WORK/qemu.dts"
+fdtoverlay -i "$WORK/bcm2711-rpi-4-b.dtb" -o "$WORK/qemu.dtb" "$WORK/qemu.dtbo"
+
+# The Pi firmware replaces serial0 with the real serial port name
+CMDLINE="$(tr -d '\n' < "$WORK/cmdline.txt" | sed 's/console=serial0/console=ttyAMA1/')"
+
+# QEMU's network card is usb0, which the image does not configure. Pass its
+# settings to systemd on the command line, so the image needs nothing for QEMU.
+# The address is fixed: the card gets a random MAC on every boot, so with DHCP it
+# would change and the SSH port forward would stop working.
+NETWORK="[Match]
+Name=usb0
+[Network]
+Address=10.0.2.15/24
+Gateway=10.0.2.2
+DNS=10.0.2.3
+"
+CMDLINE+=" systemd.set_credential_binary=network.network.10-qemu:$(base64 -w0 <<< "$NETWORK")"
+
+step "Starting QEMU, slot ${1:-a} (log in with ./ssh.sh)"
+# The board always has 2 GB, but without the upper half in the device tree Linux
+# sees a little under 1 GB, like the smallest supported device.
+qemu-system-aarch64 \
+	-machine raspi4b -cpu cortex-a72 -smp 4 -m 2G \
+	-accel tcg,thread=multi \
+	-kernel "$WORK/kernel8.img" \
+	-initrd "$WORK/initramfs8" \
+	-dtb "$WORK/qemu.dtb" \
+	-append "$CMDLINE" \
+	-drive "file=$DISK,if=sd,index=0,format=raw" \
+	-usb -device usb-kbd \
+	-netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$SSH_PORT-10.0.2.15:22" \
+	-device usb-net,netdev=net0 \
+	-display "$DISPLAY_MODE" \
+	-serial mon:stdio

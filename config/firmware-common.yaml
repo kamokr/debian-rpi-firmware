@@ -1,0 +1,23 @@
+# Settings shared by all boards. Build one of the firmware-pi*.yaml files,
+# which include this one and select the board.
+
+# Order matters: the board (device) must come before the disk layout (image), or
+# the board's placeholder root= overrides the A/B one on the kernel command line.
+device:
+  user1: admin
+  user1sudo: nopasswd          # development only: login is by SSH key
+
+image:
+  layer: image-rota            # GPT, A/B slots, read-only erofs root
+  boot_part_size: 128M         # per slot
+  system_part_size: 1G         # per slot
+  data_part_size: 4G           # storage0; everything fits an 8 GB card
+  persistent_dir: /mnt/storage0
+
+ssh:
+  pubkey_only: y               # the key itself is passed in by build.sh
+
+layer:
+  base: trixie-minbase
+  docker: docker-debian-trixie
+  firmware: firmware-base

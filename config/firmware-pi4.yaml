@@ -1,0 +1,9 @@
+include:
+  file: firmware-common.yaml
+
+device:
+  layer: rpi4                  # uses the v8 kernel (4K pages)
+  hostname: firmware-pi4
+
+image:
+  name: firmware-pi4
