@@ -7,3 +7,6 @@ device:
 
 image:
   name: firmware-pi4
+
+layer:
+  lcd: lcd-1024x600            # remove if the device has a different screen

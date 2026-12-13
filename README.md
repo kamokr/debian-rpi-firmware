@@ -3,8 +3,8 @@
 Debian 13 firmware base for Raspberry Pi 4 and 5: read-only root, A/B slots and
 Docker, built with [rpi-image-gen](https://github.com/raspberrypi/rpi-image-gen).
 
-**Status: early development.** Tested in QEMU only (Pi 4 image). The Pi 5 image builds but
-has not been booted.
+**Status: early development.** The Pi 4 image boots in QEMU and on a real Pi 4. The Pi 5
+image builds but has not been booted.
 
 ## Requirements
 
@@ -29,6 +29,54 @@ To run the image in QEMU: `qemu-system-arm device-tree-compiler mtools openssh-c
 
 The first run downloads rpi-image-gen into `data/` and generates a development SSH
 key pair there. The finished image is `data/firmware-pi4.img`. `data/` is in `.gitignore`; keep it out of the repository.
+
+## Run on a real Pi
+
+**Update the Pi's bootloader first.** A/B slots need a recent one, and the image does not
+update it. With an old bootloader the Pi restarts in a loop, after the message
+`/dev/mmcblk0p0 is invalid for boot mode 1`. In Raspberry Pi Imager, write
+*Misc utility images > Bootloader > SD Card Boot* to a spare card and boot the Pi from it
+once. The version 2026-10-30 is known to work on a Pi 4.
+
+Then write the image to an SD card of 8 GB or more. Find the card's device name with
+`lsblk`, by its size and model. On WSL 2, first attach the card reader as described in
+[USB.md](USB.md).
+
+```sh
+lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
+```
+
+**The next command erases the device given in `of=`, so check the name twice.** Replace
+`/dev/sdX` with the whole card (`/dev/sdb`, `/dev/mmcblk0`), not a partition (`/dev/sdb1`,
+`/dev/mmcblk0p1`):
+
+```sh
+sudo umount /dev/sdX?*    # "not mounted" errors are fine
+sudo dd if=data/firmware-pi4.img of=/dev/sdX bs=4M oflag=direct conv=fsync status=progress
+```
+
+`oflag=direct` bypasses the write cache, so the progress shows what was really written.
+When `dd` finishes, the data is on the card and it can be removed. Raspberry Pi Imager
+can write the image too, with *Use custom*; do not apply its OS customisation settings.
+
+Put the card in the Pi and turn it on. The wired port gets its address by DHCP:
+
+```sh
+ssh -i data/id_ed25519 admin@<address>
+```
+
+### Screen
+
+`config/firmware-pi4.yaml` includes the layer `lcd-1024x600`, which sets a fixed mode on
+both HDMI ports. **Remove it if the device has a different screen.**
+
+It is needed for panels that only offer a mode with odd horizontal timings. The Pi 4 cannot
+show such a mode, so the picture disappears when Linux loads its HDMI driver. `dmesg` then
+shows `Cannot find any crtc or sizes`. The layer has two settings:
+
+- `hdmi_cvt` in `config.txt`, for the first messages. The Linux driver ignores it.
+- `video=` on the kernel command line, for everything after that. It asks for 59 Hz on
+  purpose: with 60 Hz the kernel would pick the panel's own unusable mode again.
 
 ## Run in QEMU
 
@@ -119,6 +167,10 @@ is removed.
 The filesystems recover by themselves at the next boot, but data an app has not
 flushed with `fsync` can be lost, up to about the last minute of writes. Databases do
 this by default; other apps must do it for data that matters.
+
+Docker's build cache is the exception: Docker does not sync it, and a damaged one stops
+Docker from starting. It is therefore deleted before every start of Docker. Images,
+containers and volumes are not affected.
 
 ### Logs and swap
 

@@ -1,0 +1,8 @@
+# 1024x600 LCD on either HDMI port: picture during early boot. The kernel gets its
+# mode from video= in cmdline.txt.
+hdmi_group:0=2
+hdmi_mode:0=87
+hdmi_cvt:0=1024 600 60 6 0 0 0
+hdmi_group:1=2
+hdmi_mode:1=87
+hdmi_cvt:1=1024 600 60 6 0 0 0
