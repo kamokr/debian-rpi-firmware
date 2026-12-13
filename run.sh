@@ -13,6 +13,8 @@ DATA="$DIR/data"
 DISK="$DATA/qemu-pi4.img"
 SSH_PORT="${SSH_PORT:-2222}"
 DISPLAY_MODE="${DISPLAY_MODE:-gtk}"   # DISPLAY_MODE=none runs without a window
+CARD_SIZE="${CARD_SIZE:-8G}"          # used when the disk is created; a power of two
+EXTRA_DISKS="${EXTRA_DISKS:-}"        # disk image files to attach as USB disks
 
 step() { printf '==> %s\n' "$*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -34,9 +36,9 @@ trap 'rm -rf "$WORK"' EXIT
 if [[ ! -f "$DISK" ]]; then
 	IMAGE="$DATA/firmware-pi4.img"
 	[[ -f "$IMAGE" ]] || die "$IMAGE not found, run ./build.sh pi4 first"
-	step "Creating an 8 GB disk from $IMAGE"
+	step "Creating a $CARD_SIZE disk from $IMAGE"
 	cp --sparse=always "$IMAGE" "$DISK.part"
-	truncate -s 8G "$DISK.part"          # QEMU needs a power-of-two SD card size
+	truncate -s "$CARD_SIZE" "$DISK.part"     # QEMU needs a power-of-two SD card size
 	mv "$DISK.part" "$DISK"
 fi
 
@@ -105,6 +107,12 @@ DNS=10.0.2.3
 "
 CMDLINE+=" systemd.set_credential_binary=network.network.10-qemu:$(base64 -w0 <<< "$NETWORK")"
 
+USB_DISKS=()
+for file in $EXTRA_DISKS; do
+	id="usb${#USB_DISKS[@]}"
+	USB_DISKS+=(-drive "file=$file,if=none,id=$id,format=raw" -device "usb-storage,drive=$id")
+done
+
 step "Starting QEMU, slot ${1:-a} (log in with ./ssh.sh)"
 # The board always has 2 GB, but without the upper half in the device tree Linux
 # sees a little under 1 GB, like the smallest supported device.
@@ -119,5 +127,6 @@ qemu-system-aarch64 \
 	-usb -device usb-kbd \
 	-netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$SSH_PORT-10.0.2.15:22" \
 	-device usb-net,netdev=net0 \
+	"${USB_DISKS[@]}" \
 	-display "$DISPLAY_MODE" \
 	-serial mon:stdio

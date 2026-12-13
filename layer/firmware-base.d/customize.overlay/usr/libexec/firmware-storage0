@@ -1,0 +1,44 @@
+#!/bin/bash
+# Runs at every boot. Does real work only on the first boot, or after the image
+# was copied to a larger card.
+set -euo pipefail
+
+MNT=/mnt/storage0
+PROJECT=1               # quota project ID shared by Docker's directories
+RESERVE_MB=512          # kept free of Docker's data: configuration, logs, /var
+DIRS=("$MNT/shared/var/lib/docker" "$MNT/shared/var/lib/containerd")
+
+part=$(findmnt -nvo SOURCE "$MNT")            # /dev/mmcblk0p6
+name=${part##*/}
+disk=/dev/$(lsblk -ndo PKNAME "$part")
+number=$(< "/sys/class/block/$name/partition")
+
+# Sizes in 512-byte sectors; the last 34 hold the backup partition table
+disk_size=$(< "/sys/class/block/${disk##*/}/size")
+start=$(< "/sys/class/block/$name/start")
+size=$(< "/sys/class/block/$name/size")
+unused=$(( disk_size - 34 - start - size ))
+
+if (( unused > 64 * 2048 )); then
+	echo "growing $part by $(( unused / 2048 )) MB"
+	# --no-reread --force: the disk is in use, partx tells the kernel instead
+	echo ', +' | sfdisk -q --no-reread --force -N "$number" "$disk"
+	partx -u -n "$number" "$disk"
+fi
+# Does nothing if the filesystem already fills the partition. Always run, in case
+# power was lost between the two steps.
+resize2fs "$part"
+
+for dir in "${DIRS[@]}"; do
+	if [[ $(lsattr -pd "$dir" | awk '{print $1}') != "$PROJECT" ]]; then
+		chattr -R -p "$PROJECT" "$dir"
+		find "$dir" -xdev -type d -exec chattr +P {} +    # new files inherit it
+	fi
+done
+
+total_mb=$(( $(stat -fc '%b * %S' "$MNT") / 1048576 ))
+limit_mb=$(( total_mb - RESERVE_MB ))
+setquota -P "$PROJECT" 0 "$(( limit_mb * 1024 ))" 0 0 "$MNT"
+# Limits are off after every mount. quotaon fails if they are already on.
+quotaon -Pp "$MNT" | grep -q 'is on' || quotaon -P "$MNT"
+echo "Docker may use $limit_mb of $total_mb MB"

@@ -1,0 +1,30 @@
+#!/bin/bash
+# Prepare a disk as /mnt/storage1 ... /mnt/storage9. ERASES THE DISK.
+set -euo pipefail
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+force=
+[[ "${1:-}" != --force ]] || { force=1; shift; }
+[[ $# -eq 2 && "$1" =~ ^[1-9]$ ]] || die "usage: storage-format [--force] <1-9> <device>"
+label=STORAGE$1
+dev=$(readlink -f "$2")
+
+[[ $EUID -eq 0 ]] || die "must be run as root"
+[[ -b "$dev" ]] || die "$2 is not a disk"
+
+# The card the system runs from, or any of its partitions
+system=$(lsblk -ndo PKNAME "$(findmnt -nvo SOURCE /mnt/storage0)")
+[[ "${dev##*/}" != "$system"* ]] || die "$dev is the system card"
+[[ -z $(lsblk -nro MOUNTPOINTS "$dev" | tr -d '[:space:]') ]] || die "$dev is in use"
+
+other=$(blkid -c /dev/null -t LABEL="$label" -o device | grep -vxF "$dev" || true)
+[[ -z "$other" ]] || die "$other is already $label"
+[[ -n "$force" || -z $(wipefs -n "$dev") ]] ||
+	die "$dev is not empty; to erase it: storage-format --force $1 $dev"
+
+wipefs -qa "$dev"
+mkfs.ext4 -q -m 0 -L "$label" "$dev"
+udevadm trigger --settle "$dev"      # mounts it
+systemctl start "mnt-storage$1.mount"
+echo "$dev is now /mnt/storage$1"

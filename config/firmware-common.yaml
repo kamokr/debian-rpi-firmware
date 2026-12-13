@@ -11,8 +11,13 @@ image:
   layer: image-rota            # GPT, A/B slots, read-only erofs root
   boot_part_size: 128M         # per slot
   system_part_size: 1G         # per slot
-  data_part_size: 4G           # storage0; everything fits an 8 GB card
+  data_part_size: 4G           # storage0; grows to fill the card on first boot
   persistent_dir: /mnt/storage0
+
+fs:
+  # Quotas let storage0 limit how much space Docker can use. That limit already
+  # keeps space free, so ext4 does not have to reserve 5% for root (-m 0).
+  ext4_mkfs_args: -m 0 -O quota,project -E quotatype=prjquota
 
 ssh:
   pubkey_only: y               # the key itself is passed in by build.sh

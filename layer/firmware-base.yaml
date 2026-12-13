@@ -1,14 +1,50 @@
 # METABEGIN
 # X-Env-Layer-Name: firmware-base
 # X-Env-Layer-Category: firmware
-# X-Env-Layer-Desc: Product settings on top of Debian. Keeps Docker's data on
-#  storage0 across A/B updates and enables per-container memory limits.
-# X-Env-Layer-Version: 0.1.0
+# X-Env-Layer-Desc: Product settings on top of Debian. storage0 fills the card
+#  and keeps Docker's data across A/B updates, within a quota. Optional disks are
+#  mounted by label. Limits logs and adds compressed swap.
+# X-Env-Layer-Version: 0.2.0
 # X-Env-Layer-Requires: docker-debian-trixie
 # METAEND
 ---
 mmdebstrap:
+  packages:
+    - fdisk
+    - quota
+    - systemd-zram-generator
   customize-hooks:
     # slot-shared.d/firmware-base.conf needs these directories in the image
     - mkdir -p -m 0710 "$1/var/lib/docker"
     - mkdir -p -m 0711 "$1/var/lib/containerd"
+    - $BDEBSTRAP_HOOKS/enable-units "$1" firmware-storage0
+    - |-
+      # Optional disks. udev mounts each one when it appears, so the boot does not
+      # wait for a missing disk. The mount points are on the read-only root: if a
+      # disk is missing, writes fail instead of landing on the system card.
+      set -eu
+      rules="$1/usr/lib/udev/rules.d/90-firmware-storage.rules"
+      : > "$rules"
+      for n in 1 2 3 4 5 6 7 8 9; do
+         mkdir -p "$1/mnt/storage$n"
+         echo "SUBSYSTEM==\"block\", ENV{ID_FS_TYPE}==\"ext4\", ENV{ID_FS_LABEL}==\"STORAGE$n\", TAG+=\"systemd\", ENV{SYSTEMD_WANTS}+=\"mnt-storage$n.mount\"" >> "$rules"
+         cat > "$1/usr/lib/systemd/system/mnt-storage$n.mount" <<EOF
+      [Unit]
+      Description=Optional disk STORAGE$n
+      Requires=systemd-fsck@dev-disk-by\\x2dlabel-STORAGE$n.service
+      After=systemd-fsck@dev-disk-by\\x2dlabel-STORAGE$n.service
+
+      [Mount]
+      What=/dev/disk/by-label/STORAGE$n
+      Where=/mnt/storage$n
+      Type=ext4
+      Options=nosuid,nodev,noatime,errors=remount-ro
+      EOF
+      done
+    - |-
+      # - wait-online: Docker would wait up to 2 minutes for a missing network
+      # - the rest: package and LVM upkeep, useless on a read-only root
+      set -eu
+      chroot "$1" systemctl mask systemd-networkd-wait-online.service \
+         apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer \
+         e2scrub_all.timer e2scrub_reap.service

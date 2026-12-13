@@ -1,0 +1,12 @@
+[Unit]
+Description=Grow storage0 to fill the card and limit Docker's share
+RequiresMountsFor=/mnt/storage0 /var/lib/docker /var/lib/containerd
+Before=containerd.service docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/firmware-storage0
+
+[Install]
+WantedBy=multi-user.target
