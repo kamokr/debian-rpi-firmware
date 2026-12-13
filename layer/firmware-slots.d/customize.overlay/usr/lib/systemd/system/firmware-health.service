@@ -1,0 +1,17 @@
+# An app can add its own check: a oneshot service with the same Before= and
+# RequiredBy=. A slot on trial is only kept if all of them succeed.
+[Unit]
+Description=Check that this system works
+RequiresMountsFor=/mnt/storage0
+After=docker.service
+Before=boot-complete.target
+OnFailure=firmware-rollback.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/firmware-health
+TimeoutStartSec=3min
+
+[Install]
+RequiredBy=boot-complete.target

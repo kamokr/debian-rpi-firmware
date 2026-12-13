@@ -1,0 +1,15 @@
+# For a trial boot that gets stuck, also in emergency mode. After a successful
+# trial the slot is the default, and the rollback service does nothing.
+[Unit]
+Description=Time limit for a trial boot
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+
+[Timer]
+OnBootSec=5min
+AccuracySec=1s
+Unit=firmware-rollback.service
+
+[Install]
+# Emergency and rescue mode can start without sysinit.target
+WantedBy=sysinit.target emergency.target rescue.target

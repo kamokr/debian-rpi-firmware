@@ -1,0 +1,68 @@
+#!/bin/bash
+# Show and switch the A/B slots.
+#   status     show the running and the default slot
+#   try        restart into the other slot, once; any later restart returns here
+#   confirm    if the running slot is on trial, make it the default
+#   rollback   if the running slot is on trial, restart into the previous one
+#
+# autoboot.txt names the default slot ([all]) and the one to try ([tryboot]). The
+# Pi's bootloader clears the tryboot flag before it starts the slot, so a crash, a
+# power cut or a normal restart during a trial always leads back to the default.
+set -euo pipefail
+
+CONF=/bootfs/autoboot.txt
+DT=/proc/device-tree/chosen/bootloader
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+dt() { echo $((0x$(od -An -v -tx1 "$DT/$1" | tr -d ' \n'))); }
+name() { case $1 in 2) echo a ;; 3) echo b ;; *) echo "unknown ($1)" ;; esac; }
+
+content() { printf '[all]\ntryboot_a_b=1\nboot_partition=%s\n[tryboot]\nboot_partition=%s\n' "$1" "$2"; }
+
+running=$(dt partition)
+case $running in
+	2) other=3 ;;
+	3) other=2 ;;
+	*) die "not started from slot A or B (partition $running)" ;;
+esac
+if cmp -s "$CONF" <(content 2 3); then default=2
+elif cmp -s "$CONF" <(content 3 2); then default=3
+elif [[ ${1:-} == rollback ]]; then default=unknown   # /bootfs not mounted: emergency mode
+else die "unexpected content in $CONF"
+fi
+on_trial() { [[ $(dt tryboot) == 1 && $running != "$default" ]]; }
+
+[[ ${1:-} == status || $EUID -eq 0 ]] || die "must be run as root"
+case "${1:-}" in
+status)
+	echo "running: $(name "$running")"
+	echo "default: $(name "$default")"
+	echo "trial:   $(on_trial && echo yes || echo no)"
+	echo "version: $(. /etc/os-release; echo "$IMAGE_VERSION")"
+	;;
+try)
+	[[ $running == "$default" ]] || die "the running slot is not the default"
+	[[ $(blkid -p -s TYPE -o value /dev/disk/by-slot/other/boot) == vfat ]] ||
+		die "slot $(name "$other") holds no complete system"
+	echo "Restarting into slot $(name "$other") for a trial"
+	systemctl reboot --reboot-argument="0 tryboot"
+	;;
+confirm)
+	on_trial || { echo "Slot $(name "$running") is not on trial, nothing to confirm"; exit 0; }
+	trap 'mount -o remount,ro /bootfs' EXIT
+	mount -o remount,rw /bootfs
+	# Overwrite in place: the new content has the same length and fits in one
+	# sector, so a power cut leaves either the old or the new file
+	content "$running" "$other" | dd of="$CONF" conv=notrunc,fsync status=none
+	cmp -s "$CONF" <(content "$running" "$other") || die "could not update $CONF"
+	echo "Slot $(name "$running") is now the default"
+	;;
+rollback)
+	on_trial || { echo "Slot $(name "$running") is not on trial, nothing to roll back"; exit 0; }
+	echo "Slot $(name "$running") failed its trial, returning to the previous one"
+	systemctl --no-block reboot
+	;;
+*)
+	die "usage: firmware-slot status|try|confirm|rollback"
+	;;
+esac

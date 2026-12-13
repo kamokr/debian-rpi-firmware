@@ -26,3 +26,4 @@ layer:
   base: trixie-minbase
   docker: docker-debian-trixie
   firmware: firmware-base
+  slots: firmware-slots

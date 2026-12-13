@@ -1,0 +1,8 @@
+# Does nothing unless this slot is on trial
+[Unit]
+Description=Return to the previous slot if this one is on trial
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/firmware-slot rollback

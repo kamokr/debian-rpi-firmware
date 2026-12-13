@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Boot the Pi 4 image in QEMU: ./run.sh [a|b|clean]
-#   a, b    slot to boot (default a)
+# Boot the Pi 4 image in QEMU: ./run.sh [a|b|try|clean]
+#   a, b    slot to boot (default: the one selected in autoboot.txt)
+#   try     boot the other slot for a trial, like "firmware-slot try" on a real Pi
 #   clean   delete the QEMU disk; the next run starts from a fresh image
 #
 # QEMU does not run the Pi's boot firmware. This script does its part: it loads
-# the kernel from the chosen slot and tells Linux which slot that is. Switching
-# slots with tryboot, and rollback, can only be tested on a real Pi.
+# the kernel from the chosen slot and tells Linux which slot that is. After a
+# restart inside the guest the same slot starts again, so the switch itself and
+# the rollback can only be tested on a real Pi.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,14 +21,14 @@ EXTRA_DISKS="${EXTRA_DISKS:-}"        # disk image files to attach as USB disks
 step() { printf '==> %s\n' "$*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 
-case "${1:-a}" in
-	a) BOOT_PART=2 ;;   # partition numbers of boot_a and boot_b
-	b) BOOT_PART=3 ;;
+MODE="${1:-default}"
+case "$MODE" in
+	a|b|try|default) ;;
 	clean) rm -f "$DISK"; exit 0 ;;
-	*) die "usage: $0 [a|b|clean]" ;;
+	*) die "usage: $0 [a|b|try|clean]" ;;
 esac
 
-for tool in qemu-system-aarch64 base64 dtc fdtoverlay partx mcopy; do
+for tool in qemu-system-aarch64 base64 dtc fdtoverlay partx mcopy mtype; do
 	command -v "$tool" >/dev/null || die "$tool not found, see Requirements in README.md"
 done
 
@@ -41,6 +43,18 @@ if [[ ! -f "$DISK" ]]; then
 	truncate -s "$CARD_SIZE" "$DISK.part"     # QEMU needs a power-of-two SD card size
 	mv "$DISK.part" "$DISK"
 fi
+
+# autoboot.txt is on partition 1: first the default slot, then the one to try
+OFFSET=$(( $(partx -g -o START -n 1 "$DISK") * 512 ))
+read -r DEFAULT_PART TRY_PART < <(mtype -i "$DISK@@$OFFSET" ::autoboot.txt |
+	sed -n 's/^boot_partition=//p' | tr '\n' ' '; echo)
+TRYBOOT=0
+case "$MODE" in
+	a) BOOT_PART=2 ;;   # partition numbers of boot_a and boot_b
+	b) BOOT_PART=3 ;;
+	try) BOOT_PART=$TRY_PART TRYBOOT=1 ;;
+	default) BOOT_PART=$DEFAULT_PART ;;
+esac
 
 step "Reading kernel from partition $BOOT_PART"
 OFFSET=$(( $(partx -g -o START -n "$BOOT_PART" "$DISK") * 512 ))
@@ -82,7 +96,7 @@ cat > "$WORK/qemu.dts" <<E2
 			bootloader {
 				boot-mode = <1>;
 				partition = <$BOOT_PART>;
-				tryboot = <0>;
+				tryboot = <$TRYBOOT>;
 			};
 		};
 	};
@@ -107,13 +121,16 @@ DNS=10.0.2.3
 "
 CMDLINE+=" systemd.set_credential_binary=network.network.10-qemu:$(base64 -w0 <<< "$NETWORK")"
 
+# QEMU's watchdog resets the board as soon as it is started
+CMDLINE+=" systemd.watchdog_sec=0"
+
 USB_DISKS=()
 for file in $EXTRA_DISKS; do
 	id="usb${#USB_DISKS[@]}"
 	USB_DISKS+=(-drive "file=$file,if=none,id=$id,format=raw" -device "usb-storage,drive=$id")
 done
 
-step "Starting QEMU, slot ${1:-a} (log in with ./ssh.sh)"
+step "Starting QEMU, partition $BOOT_PART (log in with ./ssh.sh)"
 # The board always has 2 GB, but without the upper half in the device tree Linux
 # sees a little under 1 GB, like the smallest supported device.
 qemu-system-aarch64 \

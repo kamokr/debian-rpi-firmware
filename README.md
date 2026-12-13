@@ -83,7 +83,8 @@ shows `Cannot find any crtc or sizes`. The layer has two settings:
 Pi 4 image only:
 
 ```sh
-./run.sh          # boot slot A; "./run.sh b" boots slot B
+./run.sh          # boot the default slot; "./run.sh b" boots slot B
+./run.sh try      # boot the other slot for a trial
 ./ssh.sh          # log in as admin, from another terminal
 ./run.sh clean    # delete the QEMU disk, to start again from a fresh image
 ```
@@ -97,8 +98,8 @@ CARD_SIZE=16G ./run.sh                       # for a new disk; a power of two
 EXTRA_DISKS="disk1.img disk2.img" ./run.sh   # attach image files as USB disks
 ```
 
-QEMU does not run the Pi's boot firmware, so switching slots with `tryboot` and
-automatic rollback can only be tested on a real Pi.
+QEMU does not run the Pi's boot firmware and has no usable watchdog, so automatic
+rollback can only be tested on a real Pi.
 
 ## Disk layout
 
@@ -108,6 +109,54 @@ automatic rollback can only be tested on a real Pi.
 | boot_a, boot_b | 128 MB each | read-only | firmware, kernel |
 | system_a, system_b | 1 GB each | read-only (erofs) | OS, Docker engine |
 | persistent | rest of the card | read-write (ext4) | `/mnt/storage0` |
+
+## Updates and rollback
+
+To install a new build on a running device, from the host:
+
+```sh
+./update.sh <address>    # add pi5 for the Pi 5 image
+```
+
+It writes the system to the slot that is not in use, checks the copy and restarts the
+device into it for **one trial boot**. If the new system passes its health check, its slot
+becomes the default. Otherwise the device returns to the old system:
+
+| Problem during the trial | What brings the old system back |
+|---|---|
+| Power cut, crash or any restart | the bootloader uses the trial setting only once |
+| Health check fails | the device restarts at once |
+| Boot gets stuck | time limit of 5 minutes |
+| System freezes | hardware watchdog: 90 s until systemd runs, then 15 s |
+
+`update.sh` is for development: it does not check signatures and needs the SSH key.
+
+On the device, `sudo firmware-slot status` shows the running and the default slot, and
+`sudo firmware-slot try` starts a trial of the other slot, for example to go back to the
+previous version.
+
+### Health check
+
+It checks that storage0 is writable and that Docker answers. The network is not checked,
+so that an offline device can keep an update. Add a check for your app as a service:
+
+```ini
+[Unit]
+After=docker.service
+Before=boot-complete.target
+OnFailure=firmware-rollback.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/my-app-check
+
+[Install]
+RequiredBy=boot-complete.target
+```
+
+After the trial, a failed check is only logged. A new version must be able to share
+Docker's data and `/mnt/storage0` with the old one, because a rollback does not undo
+changes made there.
 
 ## Storage
 

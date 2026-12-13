@@ -1,0 +1,2 @@
+# Reset the Pi if the kernel hangs before systemd takes over the watchdog
+kernel_watchdog_timeout=90
