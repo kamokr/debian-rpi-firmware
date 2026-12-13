@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for an app update
+ConditionPathExists=|/mnt/storage0/config/app-url
+ConditionPathExists=|/etc/firmware/app-url
+RequiresMountsFor=/mnt/storage0
+Requires=docker.service
+After=docker.service firmware-app.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/firmware-app check

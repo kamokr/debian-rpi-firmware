@@ -1,0 +1,11 @@
+# Installing an update restarts the device, so this runs at night. The random
+# delay keeps the devices from downloading all at once.
+[Unit]
+Description=Nightly check for a system update
+
+[Timer]
+OnCalendar=*-*-* 03:00
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

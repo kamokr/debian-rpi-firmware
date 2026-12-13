@@ -1,0 +1,112 @@
+#!/bin/bash
+# Run and update the app: a signed Docker Compose file with images pinned by digest.
+#   status             show the installed version and its containers
+#   start              start the installed app (done at every boot)
+#   check              install the app at the configured address if it is newer
+#   install <source>   install this signed app file (file or http(s) address)
+# A new version that does not become healthy is replaced by the old one again.
+set -euo pipefail
+
+APP=/mnt/storage0/firmware/app
+CURRENT=$APP/compose.yaml
+KEYRING=/etc/rauc/keyring.pem
+MAX_ATTEMPTS=3
+START_TIMEOUT=120
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+newer() { [[ $1 != "$2" && $(printf '%s\n' "$1" "$2" | sort -V | tail -1) == "$1" ]]; }
+version() { sed -n 's/^x-app-version: *"\?\([0-9]\+\.[0-9]\+\.[0-9]\+\)"\? *$/\1/p' "$1"; }
+compose() { docker compose --project-name app --project-directory "$APP" --file "$@"; }
+up() { compose "$1" up --detach --remove-orphans --wait --wait-timeout "$START_TIMEOUT"; }
+
+# Download and verify; the result is $work/compose.yaml
+fetch() {
+	case "$1" in
+		http://*|https://*) wget -q -T 30 -t 2 -O "$work/app.signed" "$1" || die "cannot download $1" ;;
+		*) cp "$1" "$work/app.signed" ;;
+	esac
+	openssl cms -verify -inform DER -in "$work/app.signed" -CAfile "$KEYRING" -purpose any \
+		-binary -out "$work/compose.yaml" 2>/dev/null || die "the signature is not valid"
+	new=$(version "$work/compose.yaml")
+	[[ -n "$new" ]] || die "no x-app-version in the app file"
+}
+
+install_app() {   # [attempt number]
+	local images old=
+	images=$(compose "$work/compose.yaml" config --images) || die "not a valid Compose file"
+	[[ -n "$images" ]] && ! grep -qvE '@sha256:[0-9a-f]{64}$' <<< "$images" ||
+		die "every image must be pinned with @sha256:"
+	[[ ! -f $CURRENT ]] || old=$(version "$CURRENT")
+
+	echo "Installing app $new${old:+ over $old}"
+	compose "$work/compose.yaml" pull --quiet     # the old version keeps running
+	# Only now: a failed download says nothing about the app
+	[[ -z "${1:-}" ]] || echo "$new $1" > "$APP/attempts"
+	if up "$work/compose.yaml"; then
+		# Until this rename, a power cut leads back to the old version at the next boot
+		cp "$work/compose.yaml" "$CURRENT.new"
+		sync "$CURRENT.new"
+		mv "$CURRENT.new" "$CURRENT"
+		sync "$APP"
+		docker image prune --all --force >/dev/null
+		echo "App $new is running"
+	elif [[ -n "$old" ]]; then
+		echo "App $new did not become healthy, returning to $old"
+		up "$CURRENT" || die "app $old does not start either"
+		exit 1
+	else
+		compose "$work/compose.yaml" down
+		die "app $new did not become healthy"
+	fi
+}
+
+[[ $EUID -eq 0 ]] || die "must be run as root"
+mkdir -p "$APP"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+if [[ ${1:-} == check || ${1:-} == install ]]; then
+	exec 9> /run/firmware-app.lock
+	flock -n 9 || die "another app update is running"
+	[[ $(firmware-slot status) =~ trial:\ *no ]] || die "the system is on trial, try again later"
+fi
+
+case "${1:-}" in
+status)
+	[[ -f $CURRENT ]] || { echo "no app installed"; exit 0; }
+	echo "version: $(version "$CURRENT")"
+	compose "$CURRENT" ps
+	;;
+start)
+	[[ -f $CURRENT ]] || { echo "no app installed"; exit 0; }
+	up "$CURRENT"
+	;;
+install)
+	[[ $# -eq 2 ]] || die "usage: firmware-app install <file or address>"
+	fetch "$2"
+	[[ ! -f $CURRENT ]] || ! newer "$(version "$CURRENT")" "$new" ||
+		die "app $new is older than the installed $(version "$CURRENT")"
+	install_app
+	;;
+check)
+	for file in /mnt/storage0/config/app-url /etc/firmware/app-url; do
+		[[ ! -s $file ]] || { url=$(<"$file"); break; }
+	done
+	[[ -n "${url:-}" ]] || die "no app address configured"
+	fetch "$url"
+	if [[ -f $CURRENT ]] && ! newer "$new" "$(version "$CURRENT")"; then
+		echo "Up to date: running $(version "$CURRENT"), available $new"
+		exit 0
+	fi
+	attempts=0
+	[[ ! -f $APP/attempts ]] || read -r last attempts < "$APP/attempts"
+	[[ "${last:-}" == "$new" ]] || attempts=0
+	if ((attempts >= MAX_ATTEMPTS)); then
+		echo "App $new failed $attempts times, not trying again"
+		exit 0
+	fi
+	install_app $((attempts + 1))
+	;;
+*)
+	die "usage: firmware-app status | start | check | install <file or address>"
+	;;
+esac

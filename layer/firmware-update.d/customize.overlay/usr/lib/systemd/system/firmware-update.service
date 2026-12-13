@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for a system update
+ConditionPathExists=|/mnt/storage0/config/update-url
+ConditionPathExists=|/etc/firmware/update-url
+RequiresMountsFor=/mnt/storage0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/firmware-update check

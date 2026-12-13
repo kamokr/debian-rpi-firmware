@@ -12,6 +12,7 @@ set -euo pipefail
 
 CONF=/bootfs/autoboot.txt
 DT=/proc/device-tree/chosen/bootloader
+STATE=/mnt/storage0/firmware
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 dt() { echo $((0x$(od -An -v -tx1 "$DT/$1" | tr -d ' \n'))); }
@@ -44,6 +45,10 @@ try)
 	[[ $running == "$default" ]] || die "the running slot is not the default"
 	[[ $(blkid -p -s TYPE -o value /dev/disk/by-slot/other/boot) == vfat ]] ||
 		die "slot $(name "$other") holds no complete system"
+	# If the network works now, the health check requires it in the new system too
+	mkdir -p "$STATE"
+	if /usr/libexec/firmware-network; then echo yes; else echo no; fi > "$STATE/had-network"
+	sync "$STATE/had-network"
 	echo "Restarting into slot $(name "$other") for a trial"
 	systemctl reboot --reboot-argument="0 tryboot"
 	;;

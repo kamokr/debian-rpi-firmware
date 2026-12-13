@@ -1,0 +1,17 @@
+# Part of the health check: a new system that cannot run the app is not kept
+[Unit]
+Description=Start the app's containers
+RequiresMountsFor=/mnt/storage0
+Requires=docker.service
+After=docker.service
+Before=boot-complete.target
+OnFailure=firmware-rollback.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/firmware-app start
+TimeoutStartSec=4min
+
+[Install]
+RequiredBy=boot-complete.target

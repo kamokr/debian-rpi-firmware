@@ -1,0 +1,76 @@
+# METABEGIN
+# X-Env-Layer-Name: firmware-update
+# X-Env-Layer-Category: firmware
+# X-Env-Layer-Desc: Signed system updates with RAUC, installed into the unused A/B
+#  slot and started for a trial.
+# X-Env-Layer-Version: 0.1.0
+# X-Env-Layer-Requires: firmware-slots
+#
+# X-Env-VarRequires: IGconf_image_name,IGconf_image_version
+# X-Env-VarPrefix: fwupdate
+#
+# X-Env-Var-keyring:
+# X-Env-Var-keyring-Desc: PEM file with the certificates that updates must be
+#  signed with. Passed in by build.sh.
+# X-Env-Var-keyring-Required: y
+# X-Env-Var-keyring-Valid: string
+# X-Env-Var-keyring-Set: y
+#
+# X-Env-Var-url:
+# X-Env-Var-url-Desc: Address of the update bundle that devices check once a day.
+#  Empty for no automatic updates. /mnt/storage0/config/update-url on the device
+#  takes precedence.
+# X-Env-Var-url-Required: n
+# X-Env-Var-url-Valid: string-or-empty
+# X-Env-Var-url-Set: y
+# METAEND
+---
+mmdebstrap:
+  packages:
+    - rauc
+    - rauc-service
+  customize-hooks:
+    - |-
+      set -eu
+      install -D -m 0644 "$IGconf_fwupdate_keyring" "$1/etc/rauc/keyring.pem"
+      if [ -n "${IGconf_fwupdate_url:-}" ]; then
+         mkdir -p "$1/etc/firmware"
+         echo "$IGconf_fwupdate_url" > "$1/etc/firmware/update-url"
+      fi
+      cat > "$1/etc/rauc/system.conf" <<EOF
+      [system]
+      compatible=$IGconf_image_name
+      # Signed but older bundles are refused: they may have known security holes
+      min-bundle-version=${IGconf_image_version%%+*}
+      bundle-formats=verity
+      bootloader=custom
+      mountprefix=/run/rauc/mnt
+      data-directory=/mnt/storage0/firmware/rauc
+
+      [keyring]
+      path=/etc/rauc/keyring.pem
+
+      [handlers]
+      bootloader-custom-backend=/usr/libexec/firmware-rauc-backend
+
+      [slot.system.0]
+      device=/dev/mmcblk0p4
+      type=raw
+      bootname=a
+
+      [slot.boot.0]
+      device=/dev/mmcblk0p2
+      type=raw
+      parent=system.0
+
+      [slot.system.1]
+      device=/dev/mmcblk0p5
+      type=raw
+      bootname=b
+
+      [slot.boot.1]
+      device=/dev/mmcblk0p3
+      type=raw
+      parent=system.1
+      EOF
+    - $BDEBSTRAP_HOOKS/enable-units "$1" firmware-update.timer

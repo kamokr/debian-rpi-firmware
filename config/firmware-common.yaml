@@ -27,3 +27,9 @@ layer:
   docker: docker-debian-trixie
   firmware: firmware-base
   slots: firmware-slots
+  update: firmware-update
+  app: firmware-app
+
+# Signed apps are the same for all boards; system updates are set per board
+fwapp:
+  url: https://repo.lanteq.pl/firmware/app.signed

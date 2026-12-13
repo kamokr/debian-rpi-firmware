@@ -1,11 +1,12 @@
 #!/bin/bash
 # Is this system good enough to keep? Runs at every boot; decides a trial boot.
-# The network is not checked: an offline device must be able to keep an update.
+# During a trial the network must work if it worked before the update. A device
+# that was offline can still keep an update.
 set -uo pipefail
 
 check() {
 	local what=$1; shift
-	for _ in {1..20}; do
+	for _ in {1..30}; do
 		timeout 10 "$@" >/dev/null 2>&1 && { echo "ok: $what"; return; }
 		sleep 3
 	done
@@ -21,3 +22,7 @@ export -f storage_writable
 
 check "storage0 is writable" bash -c storage_writable
 check "Docker answers" docker version
+if [[ $(firmware-slot status) =~ trial:\ *yes ]] &&
+	[[ $(cat /mnt/storage0/firmware/had-network 2>/dev/null) == yes ]]; then
+	check "the router answers" /usr/libexec/firmware-network
+fi

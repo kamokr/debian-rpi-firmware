@@ -1,0 +1,14 @@
+# Minimal app to test updates: a web page on port 8080 that shows its version
+x-app-version: 1.0.0
+
+services:
+  web:
+    image: busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    command: sh -c 'mkdir -p /www && echo "test app 1.0.0" > /www/index.html && exec httpd -f -p 8080 -h /www'
+    init: true
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    healthcheck:
+      test: wget -q -O /dev/null http://127.0.0.1:8080/
+      interval: 5s
+      retries: 3

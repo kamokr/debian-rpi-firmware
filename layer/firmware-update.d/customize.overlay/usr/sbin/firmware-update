@@ -1,0 +1,54 @@
+#!/bin/bash
+# Install a signed system update and start it for a trial.
+#   check              install the bundle at the configured address if it is newer
+#   install <source>   install this bundle (file or http(s) address), if not older
+set -euo pipefail
+
+STATE=/mnt/storage0/firmware
+MAX_ATTEMPTS=3
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+core() { echo "${1%%+*}"; }   # 1.2.3+abc -> 1.2.3
+newer() { [[ $1 != "$2" && $(printf '%s\n' "$1" "$2" | sort -V | tail -1) == "$1" ]]; }
+
+[[ $EUID -eq 0 ]] || die "must be run as root"
+case "${1:-}" in
+install)
+	[[ $# -eq 2 ]] || die "usage: firmware-update install <file or address>"
+	rauc install "$2"
+	firmware-slot try
+	;;
+check)
+	for file in /mnt/storage0/config/update-url /etc/firmware/update-url; do
+		[[ ! -s $file ]] || { url=$(<"$file"); break; }
+	done
+	[[ -n "${url:-}" ]] || die "no update address configured"
+
+	# Downloads and verifies only the signed description of the bundle
+	info=$(rauc info --output-format=shell "$url") || die "cannot read $url"
+	version=$(sed -n "s/^RAUC_MF_VERSION='\(.*\)'$/\1/p" <<< "$info")
+	running=$(. /etc/os-release; echo "$IMAGE_VERSION")
+	if ! newer "$(core "$version")" "$(core "$running")"; then
+		echo "Up to date: running $running, available ${version:-unknown}"
+		exit 0
+	fi
+
+	# A version that keeps failing its trial must not restart the device forever
+	attempts=0
+	[[ ! -f $STATE/attempts ]] || read -r last attempts < "$STATE/attempts"
+	[[ "${last:-}" == "$version" ]] || attempts=0
+	if ((attempts >= MAX_ATTEMPTS)); then
+		echo "Version $version failed $attempts times, not trying again"
+		exit 0
+	fi
+	echo "Installing $version over $running (attempt $((attempts + 1)) of $MAX_ATTEMPTS)"
+	rauc install "$url"
+	mkdir -p "$STATE"
+	echo "$version $((attempts + 1))" > "$STATE/attempts"
+	sync "$STATE/attempts"
+	firmware-slot try
+	;;
+*)
+	die "usage: firmware-update check | install <file or address>"
+	;;
+esac

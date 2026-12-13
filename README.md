@@ -19,7 +19,7 @@ sudo apt install autoconf automake autopoint btrfs-progs build-essential cmake \
 ```
 
 On a PC (not arm64), the build also needs `qemu-user-binfmt`, to run arm64 programs.
-To run the image in QEMU: `qemu-system-arm device-tree-compiler mtools openssh-client`.
+Updates need `rauc squashfs-tools`. To run the image in QEMU: `qemu-system-arm device-tree-compiler mtools openssh-client`.
 
 ## Build
 
@@ -28,7 +28,14 @@ To run the image in QEMU: `qemu-system-arm device-tree-compiler mtools openssh-c
 ```
 
 The first run downloads rpi-image-gen into `data/` and generates a development SSH
-key pair there. The finished image is `data/firmware-pi4.img`. `data/` is in `.gitignore`; keep it out of the repository.
+key pair there, and a key for signing updates. The results are:
+
+- `data/firmware-pi4.img`, to write to an SD card
+- `data/firmware-pi4.raucb`, a signed update for devices in use
+
+The version comes from the file `VERSION`. **Increase it for every release**: devices only
+install newer versions. `data/` is in `.gitignore`; keep it out of the repository, because
+it contains the private keys.
 
 ## Run on a real Pi
 
@@ -112,15 +119,27 @@ rollback can only be tested on a real Pi.
 
 ## Updates and rollback
 
-To install a new build on a running device, from the host:
+There are two kinds of updates, both signed: the **system** (RAUC bundle, A/B slots) and
+the **app** (Docker containers). Devices look for them every night at the addresses in
+`config/`:
 
-```sh
-./update.sh <address>    # add pi5 for the Pi 5 image
-```
+| File on the server | Made by | Checked |
+|---|---|---|
+| `firmware-pi4.raucb`, `firmware-pi5.raucb` | `./build.sh` | 03:00 to 04:00 |
+| `app.signed` | `./sign-app.sh` | 04:30 to 05:30 |
 
-It writes the system to the slot that is not in use, checks the copy and restarts the
-device into it for **one trial boot**. If the new system passes its health check, its slot
-becomes the default. Otherwise the device returns to the old system:
+Any web server will do, if it supports range requests. To use other addresses on a single
+device, write them to `/mnt/storage0/config/update-url` and `app-url`. To check at once, run
+`sudo firmware-update check` or `sudo firmware-app check`.
+
+**The generated signing key is for development only.** Anyone who has it can install
+software on all devices that trust it.
+
+### System
+
+The device installs the update into the slot that is not in use and restarts into it for
+**one trial boot**. If the new system passes its health check, its slot becomes the
+default. Otherwise the device returns to the old system:
 
 | Problem during the trial | What brings the old system back |
 |---|---|
@@ -129,16 +148,51 @@ becomes the default. Otherwise the device returns to the old system:
 | Boot gets stuck | time limit of 5 minutes |
 | System freezes | hardware watchdog: 90 s until systemd runs, then 15 s |
 
-`update.sh` is for development: it does not check signatures and needs the SSH key.
+After three failed trials a version is not tried again. Devices refuse bundles that are
+older than the running system, for another board, or not signed with the right key.
+
+To install a new build on a device over SSH, without a server:
+
+```sh
+./update.sh <address>    # add pi5 for the Pi 5 image
+```
 
 On the device, `sudo firmware-slot status` shows the running and the default slot, and
 `sudo firmware-slot try` starts a trial of the other slot, for example to go back to the
 previous version.
 
+### App
+
+The app is a Docker Compose file with two extra rules: it has a version, and every image is
+pinned by digest. `examples/test-app` is a minimal one.
+
+```yaml
+x-app-version: 1.0.0
+services:
+  web:
+    image: registry.example.com/web:1.0.0@sha256:...
+    restart: unless-stopped
+    healthcheck: ...
+```
+
+```sh
+./sign-app.sh examples/test-app/compose.yaml    # writes data/app.signed
+```
+
+The device downloads the new images while the old version keeps running, and then switches.
+If the containers are not healthy within 2 minutes, it starts the old version again; after
+three failed attempts it stops trying. Without a `healthcheck`, a container counts as
+healthy as soon as it runs. The images must be in a registry that the device can reach.
+
+`sudo firmware-app status` shows the installed version. Named volumes are kept across
+updates.
+
 ### Health check
 
-It checks that storage0 is writable and that Docker answers. The network is not checked,
-so that an offline device can keep an update. Add a check for your app as a service:
+It checks that storage0 is writable, that Docker answers and that the installed app is
+healthy. If the router answered before the update, it must answer in the new system too; a
+device that was offline can still update. To add a check that does not fit into the app's
+`healthcheck`, use a service:
 
 ```ini
 [Unit]

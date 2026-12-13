@@ -1,0 +1,27 @@
+#!/bin/bash
+# Connects RAUC to the A/B slots (RAUC's "custom bootloader backend").
+# RAUC only prepares the other slot. Which slot is the default is decided by
+# firmware-slot, after the trial boot.
+set -euo pipefail
+
+slot() { firmware-slot status | sed -n "s/^$1: *//p"; }
+other_boot=/dev/disk/by-slot/other/boot
+other_is_complete() { [[ $(blkid -p -s TYPE -o value $other_boot) == vfat ]]; }
+
+case "$1" in
+get-current) slot running ;;
+get-primary) slot default ;;
+set-primary) [[ $2 == "$(slot running)" ]] || other_is_complete ;;
+get-state)
+	if [[ $2 == "$(slot running)" ]] || other_is_complete; then echo good; else echo bad; fi
+	;;
+set-state)
+	# RAUC marks a slot bad before it writes to it. Without a boot filesystem the
+	# slot cannot start, so an interrupted update never looks complete.
+	if [[ $3 == bad ]]; then
+		[[ $2 != "$(slot running)" ]]
+		dd if=/dev/zero of=$other_boot bs=1M count=1 conv=fsync status=none
+	fi
+	;;
+*) exit 1 ;;
+esac

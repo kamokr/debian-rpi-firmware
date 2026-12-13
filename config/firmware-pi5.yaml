@@ -7,3 +7,6 @@ device:
 
 image:
   name: firmware-pi5
+
+fwupdate:
+  url: https://repo.lanteq.pl/firmware/firmware-pi5.raucb

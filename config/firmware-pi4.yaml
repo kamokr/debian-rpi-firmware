@@ -10,3 +10,6 @@ image:
 
 layer:
   lcd: lcd-1024x600            # remove if the device has a different screen
+
+fwupdate:
+  url: https://repo.lanteq.pl/firmware/firmware-pi4.raucb

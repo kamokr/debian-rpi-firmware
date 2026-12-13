@@ -1,0 +1,10 @@
+# After the system updates, which run between 03:00 and 04:00
+[Unit]
+Description=Nightly check for an app update
+
+[Timer]
+OnCalendar=*-*-* 04:30
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target
