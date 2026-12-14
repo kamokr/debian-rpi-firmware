@@ -2,6 +2,9 @@
 # Install a signed system update and start it for a trial.
 #   check              install the newest system from the update server if it is newer
 #   install <source>   install this bundle (file or http(s) address), if not older
+#   hold               pause the nightly updates of the system and the app
+#   resume             allow the nightly updates again
+# check and install also work while updates are on hold.
 set -euo pipefail
 
 STATE=/mnt/storage0/firmware
@@ -48,7 +51,18 @@ check)
 	sync "$STATE/attempts"
 	firmware-slot try
 	;;
+hold)
+	mkdir -p "$STATE"
+	[[ -f $STATE/hold ]] || date +%F > "$STATE/hold"
+	sync "$STATE/hold"
+	echo "Nightly updates are on hold since $(<"$STATE/hold"), until \"firmware-update resume\""
+	;;
+resume)
+	rm -f "$STATE/hold"
+	sync "$STATE"
+	echo "Nightly updates are on"
+	;;
 *)
-	die "usage: firmware-update check | install <file or address>"
+	die "usage: firmware-update check | install <file or address> | hold | resume"
 	;;
 esac

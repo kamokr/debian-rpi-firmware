@@ -278,9 +278,20 @@ To install the newest build on a device over SSH, without a server:
 ./update.sh <address> firmware-pi4 containers    # only the containers, no restart
 ```
 
-On the device, `sudo firmware-slot status` shows the running and the default slot, and
-`sudo firmware-slot try` starts a trial of the other slot, for example to go back to the
-previous version.
+On the device, `sudo firmware-slot status` shows the running and the default slot.
+
+To go back to the previous version, pause the nightly updates first, or the device installs
+the newest version again the next night:
+
+```sh
+sudo firmware-update hold
+sudo firmware-slot try       # restarts into the other slot
+```
+
+The other system becomes the default as soon as it passes its health check, usually within a
+minute. `hold` pauses the system and the containers, survives restarts and is shown by
+`firmware-slot status`. **A device on hold gets no security updates**, so end it when you can
+with `sudo firmware-update resume`.
 
 ### Containers on the device
 

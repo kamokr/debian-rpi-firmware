@@ -2,6 +2,8 @@
 Description=Check for an app update
 ConditionPathExists=|/mnt/storage0/config/update-server
 ConditionPathExists=|/etc/firmware/update-server
+# Created by "firmware-update hold"
+ConditionPathExists=!/mnt/storage0/firmware/hold
 RequiresMountsFor=/mnt/storage0
 Requires=docker.service
 After=docker.service firmware-app.service

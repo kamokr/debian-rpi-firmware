@@ -1,6 +1,6 @@
 #!/bin/bash
 # Show and switch the A/B slots.
-#   status     show the running and the default slot
+#   status     show the running and the default slot, and if updates are on hold
 #   try        restart into the other slot, once; any later restart returns here
 #   confirm    if the running slot is on trial, make it the default
 #   rollback   if the running slot is on trial, restart into the previous one
@@ -40,6 +40,13 @@ status)
 	echo "default: $(name "$default")"
 	echo "trial:   $(on_trial && echo yes || echo no)"
 	echo "version: $(. /etc/os-release; echo "$IMAGE_VERSION")"
+	if [[ $EUID -ne 0 ]]; then
+		echo "updates: unknown, run as root"
+	elif [[ -f $STATE/hold ]]; then
+		echo "updates: on hold since $(<"$STATE/hold")"
+	else
+		echo "updates: automatic"
+	fi
 	;;
 try)
 	[[ $running == "$default" ]] || die "the running slot is not the default"
@@ -61,6 +68,11 @@ confirm)
 	content "$running" "$other" | dd of="$CONF" conv=notrunc,fsync status=none
 	cmp -s "$CONF" <(content "$running" "$other") || die "could not update $CONF"
 	echo "Slot $(name "$running") is now the default"
+	# firmware-update gives up a version after some attempts; this one has worked
+	if read -r tried _ 2>/dev/null < "$STATE/attempts" &&
+		[[ $tried == "$(. /etc/os-release; echo "$IMAGE_VERSION")" ]]; then
+		rm -f "$STATE/attempts" || true
+	fi
 	;;
 rollback)
 	on_trial || { echo "Slot $(name "$running") is not on trial, nothing to roll back"; exit 0; }
