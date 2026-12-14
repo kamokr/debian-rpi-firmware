@@ -216,13 +216,15 @@ the **containers**. Devices look for them every night on the server set in
 `config/shared/common.yaml`: for the system between 03:00 and 04:00, for the containers
 between 04:30 and 05:30.
 
-To prepare the files for the server:
+To publish the newest system and the newest containers:
 
 ```sh
 ./publish.sh firmware-pi4   # or all
 ```
 
-This puts the newest system and the newest containers into `build/publish/`:
+**Devices in use install them during the next night**, so test a build first, for example
+with `update.sh`. The script uploads over SSH with rsync and then checks that the web server
+delivers the files:
 
 ```
 firmware-pi4/latest                              the current versions
@@ -231,10 +233,19 @@ firmware-pi4/0.6.14/firmware-pi4-0.6.14.app
 firmware-pi4/0.6.14/containers/
 ```
 
-Copy it to the server, **the version directories first and `latest` last**, so that devices
-never look for a file that is not there yet. Keep older versions for a few days: a device
-may still be downloading one. `latest` is not signed, because devices verify the update
-itself and refuse older ones.
+The upload address is in `config/publish-target`, which git ignores. It is the directory
+behind `fwupdate.server`:
+
+```sh
+echo user@example.com:/var/www/firmware > config/publish-target
+```
+
+`latest` is uploaded last, so that devices never look for a file that is not there yet. It
+is not signed, because devices verify the update itself and refuse older ones. Old versions
+stay on the server; delete them by hand, but not on the day of a new release, because a
+device may still be downloading one.
+
+With `./publish.sh firmware-pi4 prepare`, the files are only collected in `build/publish/`.
 
 Any web server will do, if it supports range requests. To use another server for a single
 device, write its address to `/mnt/storage0/config/update-server`. To check at once, run

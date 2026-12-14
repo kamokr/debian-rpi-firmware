@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Prepare the newest updates for the update server: ./publish.sh <config>|all
-# The result is in build/publish/. It is not uploaded.
+# Put the newest updates on the update server: ./publish.sh <config>|all [prepare]
+#   prepare   only collect the files in build/publish/, do not upload them
+# Devices install what is published here during the next night.
 set -euo pipefail
-USAGE="usage: $0 <config>|all"
+USAGE="usage: $0 <config>|all [prepare]"
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/common.sh"
-[[ $# -eq 1 ]] || need_config ""
+[[ $# -eq 1 || "${2:-}" == prepare && $# -eq 2 ]] || need_config ""
 if [[ "$1" == all ]]; then
 	mapfile -t configs < <(list_configs)
 else
@@ -37,4 +38,34 @@ for CONFIG in "${configs[@]}"; do
 	step "$CONFIG"
 	cat "$OUT/latest"
 done
-step "Ready in $BUILD/publish. Upload the version directories first and the files \"latest\" last."
+if [[ "${2:-}" == prepare ]]; then
+	step "Ready in $BUILD/publish"
+	exit 0
+fi
+
+[[ -s "$DIR/config/publish-target" ]] ||
+	die "write the upload address to config/publish-target, like user@host:/directory"
+target="$(< "$DIR/config/publish-target")"
+
+# One SSH connection for everything, so that a password is asked for only once
+SSH_DIR="$(mktemp -d)"
+trap 'rm -rf "$SSH_DIR"' EXIT
+export RSYNC_RSH="ssh -o ControlMaster=auto -o ControlPath=$SSH_DIR/%C -o ControlPersist=30"
+
+cd "$BUILD/publish"
+for CONFIG in "${configs[@]}"; do
+	server="$(settings "$CONFIG" | sed -n 's/^IGconf_fwupdate_server="\(.*\)"$/\1/p')"
+	step "Uploading $CONFIG to $target"
+	# "latest" goes last: devices must not look for files that are not there yet
+	options=(--recursive --times --relative --chmod=D755,F644)
+	rsync "${options[@]}" --info=progress2 --exclude=latest "$CONFIG" "$target/"
+	rsync "${options[@]}" --ignore-times "$CONFIG/latest" "$target/"
+
+	# Look at the result like a device does. RAUC needs range requests.
+	url="$server/$CONFIG"
+	curl -fsS -m 30 "$url/latest" | cmp -s - "$CONFIG/latest" || die "$url/latest is not what was uploaded"
+	bundle="$(cd "$CONFIG" && echo */*.raucb)"
+	[[ "$(curl -sS -m 30 -r 0-99 -o /dev/null -w '%{http_code}' "$url/$bundle")" == 206 ]] ||
+		die "$url/$bundle cannot be read in parts (range requests)"
+	step "Published at $url"
+done

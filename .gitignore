@@ -2,6 +2,8 @@
 /config/keys/
 # Number of the last build on this computer
 /config/*/build-number
+# Where publish.sh uploads: user@host:/directory
+/config/publish-target
 # Everything here can be built again
 /build/
 # Output of older versions of build.sh
