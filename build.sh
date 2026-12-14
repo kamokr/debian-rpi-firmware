@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Build a firmware image and its updates: ./build.sh <config>|all [containers]
+# Build a firmware image and its updates: ./build.sh <config>|all [containers|clean]
 #   containers   build only the update for the containers, which is much faster
+#   clean        delete old builds; keeps the newest image, system and containers
 # The results are in build/<config>/<version>/.
 set -euo pipefail
-USAGE="usage: $0 <config>|all [containers]"
+USAGE="usage: $0 <config>|all [containers|clean]"
 
 # rpi-image-gen release, pinned by commit so that builds do not change by themselves
 RIG_URL=https://github.com/raspberrypi/rpi-image-gen.git
@@ -19,14 +20,14 @@ UPDATE_CERT="$KEYS/update.cert.pem"   # goes into the image
 
 CONFIG="${1:-}"
 [[ "$CONFIG" == all ]] || need_config "$CONFIG"
-[[ $# -eq 1 || "$*" == "$CONFIG containers" ]] || die "$USAGE"
+[[ $# -eq 1 || "$*" == "$CONFIG containers" || "$*" == "$CONFIG clean" ]] || die "$USAGE"
 if [[ "$CONFIG" == all ]]; then
 	[[ -z "${BUILD_NUMBER:-}" ]] || die "BUILD_NUMBER needs a single configuration"
 	mapfile -t configs < <(list_configs)
 	for CONFIG in "${configs[@]}"; do
 		"$DIR/build.sh" "$CONFIG" "${@:2}"
 	done
-	step "Built ${configs[*]}"
+	step "Finished: ${configs[*]}"
 	exit 0
 fi
 COUNTER="$DIR/config/$CONFIG/build-number"
@@ -38,6 +39,26 @@ done
 mkdir -p "$WORK" "$BUILD/$CONFIG"
 exec 9> "$BUILD/lock"
 flock -n 9 || die "another build is running"
+
+if [[ "${2:-}" == clean ]]; then
+	# run.sh, update.sh and publish.sh use the newest file of each type
+	keep=" "
+	for type in img raucb app; do
+		file="$(newest "$CONFIG" "$type" 2>/dev/null)" || continue
+		keep+="$(basename "$(dirname "$file")") "
+	done
+	step "Deleting old builds of $CONFIG"
+	while read -r version; do
+		[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+		if [[ "$keep" == *" $version "* ]]; then
+			echo "keep   $version"
+		else
+			echo "delete $version"
+			rm -rf "${BUILD:?}/$CONFIG/$version"
+		fi
+	done < <(ls "$BUILD/$CONFIG" | sort -V)
+	exit 0
+fi
 
 if [[ ! -d "$RIG" ]]; then
 	step "Downloading rpi-image-gen $RIG_TAG"

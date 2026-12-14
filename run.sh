@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Boot the newest image of a Pi 4 configuration in QEMU:
-#   ./run.sh <config> [a|b|try|clean]
+#   ./run.sh <config> [a|b|try|reset]
 #   a, b    slot to boot (default: the one selected in autoboot.txt)
 #   try     boot the other slot for a trial, like "firmware-slot try" on a real Pi
-#   clean   delete the QEMU disk; the next run starts from a fresh image
+#   reset   delete the virtual SD card; the next run starts from the newest image
 #
 # QEMU does not run the Pi's boot firmware. This script does its part: it loads
 # the kernel from the chosen slot and tells Linux which slot that is. After a
 # restart inside the guest the same slot starts again, so the switch itself and
 # the rollback can only be tested on a real Pi.
 set -euo pipefail
-USAGE="usage: $0 <config> [a|b|try|clean]"
+USAGE="usage: $0 <config> [a|b|try|reset]"
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/common.sh"
@@ -25,7 +25,7 @@ EXTRA_DISKS="${EXTRA_DISKS:-}"        # disk image files to attach as USB disks
 MODE="${2:-default}"
 case "$MODE" in
 	a|b|try|default) ;;
-	clean) rm -f "$DISK"; exit 0 ;;
+	reset) rm -f "$DISK"; exit 0 ;;
 	*) die "$USAGE" ;;
 esac
 [[ "$(settings "$CONFIG")" == *'IGconf_device_layer="rpi4"'* ]] || die "QEMU can only run Pi 4 images"

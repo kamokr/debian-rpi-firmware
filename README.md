@@ -67,7 +67,16 @@ The results of each build are in `build/<config>/<version>/`:
 | `firmware-pi4-0.6.12.sbom.zst` | list of the Debian packages in the system (SBOM) |
 | `compose.yaml` | readable copy of the `.app` file, with the source of each image |
 
-`build/` can be deleted at any time; everything in it can be built again.
+A complete build takes about 1.2 GB. To delete old ones:
+
+```sh
+./build.sh firmware-pi4 clean   # or all
+```
+
+This keeps the newest complete build and the newest containers, which the other scripts use.
+**Copy releases that you want to keep to another place first**: a new build of the same source
+is not identical, because it gets the current Debian packages. The keys, the build numbers and
+published files on the server are not affected.
 
 ### Configurations
 
@@ -241,11 +250,11 @@ Only for configurations with a Pi 4:
 ./run.sh firmware-pi4          # boot the default slot; add "a" or "b" to choose one
 ./run.sh firmware-pi4 try      # boot the other slot for a trial
 ./ssh.sh                       # log in as admin, from another terminal
-./run.sh firmware-pi4 clean    # delete the QEMU disk, to start again from a fresh image
+./run.sh firmware-pi4 reset    # delete the virtual SD card, to start from a fresh image
 ```
 
-The disk is made from the newest image. After a rebuild, run `clean` to use the new one. The
-guest sees a little under 1 GB of RAM, like the smallest supported device. Settings:
+The virtual SD card is made from the newest image. After a rebuild, run `reset` to use the new
+one. The guest sees a little under 1 GB of RAM, like the smallest supported device. Settings:
 
 ```sh
 DISPLAY_MODE=none ./run.sh firmware-pi4                   # without a window
@@ -501,10 +510,10 @@ not empty only with `--force`.
 | Script | Purpose |
 |---|---|
 | `./build.sh` | List the configurations. |
-| `./build.sh <config> [containers]` | [Build](#build) images and updates, or only the containers. |
+| `./build.sh <config> [containers or clean]` | [Build](#build) images and updates, or only the containers, or delete old builds. |
 | `./publish.sh <config> [prepare]` | [Upload](#updates-and-rollback) the newest updates to the server, or only collect the files. |
 | `./update.sh <address> <config> [system]` | Install the newest build on a device [over SSH](#system). `containers` instead of `system` installs only those. |
-| `./run.sh <config> [a, b, try or clean]` | Run the newest image [in QEMU](#run-in-qemu). |
+| `./run.sh <config> [a, b, try or reset]` | Run the newest image [in QEMU](#run-in-qemu). |
 | `./ssh.sh [command]` | Log in to QEMU, or run a command there. |
 
 `build.sh` and `publish.sh` also accept `all` instead of a configuration.
