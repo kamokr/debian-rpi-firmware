@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Boot the Pi 4 image in QEMU: ./run.sh [a|b|try|clean]
+# Boot the newest image of a Pi 4 configuration in QEMU:
+#   ./run.sh <config> [a|b|try|clean]
 #   a, b    slot to boot (default: the one selected in autoboot.txt)
 #   try     boot the other slot for a trial, like "firmware-slot try" on a real Pi
 #   clean   delete the QEMU disk; the next run starts from a fresh image
@@ -9,24 +10,25 @@
 # restart inside the guest the same slot starts again, so the switch itself and
 # the rollback can only be tested on a real Pi.
 set -euo pipefail
+USAGE="usage: $0 <config> [a|b|try|clean]"
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DATA="$DIR/data"
-DISK="$DATA/qemu-pi4.img"
+. "$DIR/lib/common.sh"
+CONFIG="${1:-}"
+need_config "$CONFIG"
+DISK="$BUILD/$CONFIG/qemu-disk.img"
 SSH_PORT="${SSH_PORT:-2222}"
 DISPLAY_MODE="${DISPLAY_MODE:-gtk}"   # DISPLAY_MODE=none runs without a window
 CARD_SIZE="${CARD_SIZE:-8G}"          # used when the disk is created; a power of two
 EXTRA_DISKS="${EXTRA_DISKS:-}"        # disk image files to attach as USB disks
 
-step() { printf '==> %s\n' "$*"; }
-die() { echo "ERROR: $*" >&2; exit 1; }
-
-MODE="${1:-default}"
+MODE="${2:-default}"
 case "$MODE" in
 	a|b|try|default) ;;
 	clean) rm -f "$DISK"; exit 0 ;;
-	*) die "usage: $0 [a|b|try|clean]" ;;
+	*) die "$USAGE" ;;
 esac
+grep -qE '^ *layer: rpi4( |$)' "$DIR/config/$CONFIG.yaml" || die "QEMU can only run Pi 4 images"
 
 for tool in qemu-system-aarch64 base64 dtc fdtoverlay partx mcopy mtype; do
 	command -v "$tool" >/dev/null || die "$tool not found, see Requirements in README.md"
@@ -36,8 +38,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 if [[ ! -f "$DISK" ]]; then
-	IMAGE="$DATA/firmware-pi4.img"
-	[[ -f "$IMAGE" ]] || die "$IMAGE not found, run ./build.sh pi4 first"
+	IMAGE="$(newest "$CONFIG" img)"
 	step "Creating a $CARD_SIZE disk from $IMAGE"
 	cp --sparse=always "$IMAGE" "$DISK.part"
 	truncate -s "$CARD_SIZE" "$DISK.part"     # QEMU needs a power-of-two SD card size

@@ -1,0 +1,12 @@
+# Test container: a web page on port 8080
+services:
+  test-web:
+    image: docker.io/library/busybox:1.37
+    command: sh -c 'mkdir -p /www && echo "test page 1" > /www/index.html && exec httpd -f -p 8080 -h /www'
+    init: true
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    healthcheck:
+      test: wget -q -O /dev/null http://127.0.0.1:8080/
+      interval: 5s
+      retries: 3

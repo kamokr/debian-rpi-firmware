@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Build a firmware image: ./build.sh [pi4|pi5]
+# Build a firmware image and its updates: ./build.sh <config> [containers]
+#   containers   build only the update for the containers, which is much faster
+# The results are in build/<config>/<version>/.
 set -euo pipefail
+USAGE="usage: $0 <config> [containers]"
 
 # rpi-image-gen release, pinned by commit so that builds do not change by themselves
 RIG_URL=https://github.com/raspberrypi/rpi-image-gen.git
@@ -8,23 +11,26 @@ RIG_TAG=v2.10.0
 RIG_COMMIT=465677024ad3396144819fdb81646cce882af14f
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DATA="$DIR/data"
-RIG="$DATA/rpi-image-gen"
-WORK="$DATA/work"
-SSH_KEY="$DATA/id_ed25519"
-UPDATE_KEY="$DATA/update.key.pem"     # private, signs updates
-UPDATE_CERT="$DATA/update.cert.pem"   # goes into the image
-BOARD="${1:-pi4}"
+. "$DIR/lib/common.sh"
+RIG="$BUILD/rpi-image-gen"
+WORK="$BUILD/work"
+SSH_KEY="$KEYS/id_ed25519"
+UPDATE_KEY="$KEYS/update.key.pem"     # private, signs updates
+UPDATE_CERT="$KEYS/update.cert.pem"   # goes into the image
+COUNTER="$DIR/config/build-number"
 
-step() { printf '\n==> %s\n' "$*"; }
-die() { echo "ERROR: $*" >&2; exit 1; }
-
-[[ -f "$DIR/config/firmware-$BOARD.yaml" ]] || die "unknown board '$BOARD' (use pi4 or pi5)"
+CONFIG="${1:-}"
+need_config "$CONFIG"
+[[ $# -eq 1 || "$*" == "$CONFIG containers" ]] || die "$USAGE"
+ONLY_CONTAINERS="${2:-}"
 for tool in git ssh-keygen openssl python3 mmdebstrap podman newuidmap rauc mksquashfs; do
 	command -v "$tool" >/dev/null || die "$tool not found, see Requirements in README.md"
 done
 
-mkdir -p "$WORK"
+mkdir -p "$WORK" "$BUILD/$CONFIG"
+exec 9> "$BUILD/lock"
+flock -n 9 || die "another build is running"
+
 if [[ ! -d "$RIG" ]]; then
 	step "Downloading rpi-image-gen $RIG_TAG"
 	git -c advice.detachedHead=false clone -q --depth 1 --branch "$RIG_TAG" "$RIG_URL" "$RIG"
@@ -32,6 +38,7 @@ fi
 [[ "$(git -C "$RIG" rev-parse HEAD)" == "$RIG_COMMIT" ]] ||
 	die "$RIG is not at $RIG_TAG ($RIG_COMMIT); move it away and run again"
 
+(umask 077; mkdir -p "$KEYS")
 if [[ ! -f "$SSH_KEY" ]]; then
 	step "Generating SSH key pair"
 	ssh-keygen -q -t ed25519 -N '' -C firmware-dev -f "$SSH_KEY"
@@ -46,42 +53,80 @@ if [[ ! -f "$UPDATE_KEY" ]]; then
 		-not_before 20250101000000Z -not_after 20450101000000Z
 fi
 
-VERSION="$(< "$DIR/VERSION")"
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "VERSION must look like 1.2.3"
-VERSION+="+$(git -C "$DIR" describe --always --dirty --exclude='*')"
+# Every build gets a new number, also a failed one
+RELEASE="$(< "$DIR/VERSION")"
+[[ "$RELEASE" =~ ^[0-9]+\.[0-9]+$ ]] || die "VERSION must look like 1.2"
+last=0
+[[ ! -f "$COUNTER" ]] || last="$(< "$COUNTER")"
+NUMBER="${BUILD_NUMBER:-$((last + 1))}"
+[[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || die "the build number must be a positive number, not '$NUMBER'"
+((NUMBER <= last)) || echo "$NUMBER" > "$COUNTER"
+VERSION="$RELEASE.$NUMBER"
+NAME="$CONFIG-$VERSION"
+OUT="$BUILD/$CONFIG/$VERSION"
+[[ ! -e "$OUT" ]] || die "$OUT exists already"
+# In the image also the source's commit, for support. Devices do not compare it.
+FULL_VERSION="$VERSION+$(git -C "$DIR" describe --always --dirty --exclude='*')"
 
-step "Building firmware-$BOARD $VERSION"
-"$RIG/rpi-image-gen" build -S "$DIR" -B "$WORK" -c "firmware-$BOARD.yaml" -- \
-	IGconf_ssh_pubkey_user1="$SSH_KEY.pub" \
-	IGconf_fwupdate_keyring="$UPDATE_CERT" \
-	IGconf_artefact_version="$VERSION"
+# podman unshare: the files in work/ belong to the build's own user IDs
+TMP="$(mktemp -d -p "$WORK")"
+cleanup() {
+	podman unshare rm -rf "$TMP" "$WORK/chroot-$FULL_VERSION" "$WORK/deploy-$FULL_VERSION" \
+		"$WORK/image-$CONFIG-$FULL_VERSION"
+}
+trap cleanup EXIT
+mkdir "$TMP/out" "$TMP/bundle"
 
-# The output directory name contains the version; give the results fixed names
-built="$WORK/image-firmware-$BOARD-$VERSION"
-cp --sparse=always "$built/firmware-$BOARD.img" "$DATA/firmware-$BOARD.img"
+step "Building $NAME"
+"$RIG/rpi-image-gen" config "$DIR/config/$CONFIG.yaml" --path "$DIR/config" \
+	--write-to "$TMP/config.env" >/dev/null
+mapfile -t containers < <(sed -n 's/^IGconf_containers_[0-9]*="\(.*\)"$/\1/p' "$TMP/config.env")
+if [[ ${#containers[@]} -gt 0 ]]; then
+	step "Fetching containers: ${containers[*]}"
+	files=("${containers[@]/#/$DIR/containers/}")
+	python3 "$DIR/lib/containers.py" "$CONFIG" "$VERSION" "$TMP/out" "${files[@]/%/.yaml}"
+	openssl cms -sign -binary -nodetach -outform DER -md sha256 -in "$TMP/out/compose.yaml" \
+		-out "$TMP/out/$NAME.app" -signer "$UPDATE_CERT" -inkey "$UPDATE_KEY"
+elif [[ -n "$ONLY_CONTAINERS" ]]; then
+	die "config/$CONFIG.yaml lists no containers"
+fi
 
-# The boot filesystem comes last: without it an interrupted update cannot start
-step "Signing the update"
-bundle="$(mktemp -d -p "$WORK")"
-trap 'rm -rf "$bundle"' EXIT
-ln "$built/system.erofs" "$bundle/system.img"
-ln "$built/boot.vfat" "$bundle/boot.img"
-cat > "$bundle/manifest.raucm" <<EOF
-[update]
-compatible=firmware-$BOARD
-version=$VERSION
+if [[ -z "$ONLY_CONTAINERS" ]]; then
+	step "Building the system"
+	"$RIG/rpi-image-gen" build -S "$DIR" -B "$WORK" -c "$CONFIG.yaml" -- \
+		IGconf_image_name="$CONFIG" \
+		IGconf_device_hostname="$CONFIG" \
+		IGconf_ssh_pubkey_user1="$SSH_KEY.pub" \
+		IGconf_fwupdate_keyring="$UPDATE_CERT" \
+		IGconf_fwapp_preload="$TMP/out" \
+		IGconf_artefact_version="$FULL_VERSION"
+	built="$WORK/image-$CONFIG-$FULL_VERSION"
 
-[bundle]
-format=verity
+	# The boot filesystem comes last: without it an interrupted update cannot start
+	step "Signing the system update"
+	ln "$built/system.erofs" "$TMP/bundle/system.img"
+	ln "$built/boot.vfat" "$TMP/bundle/boot.img"
+	cat > "$TMP/bundle/manifest.raucm" <<-EOF
+		[update]
+		compatible=$CONFIG
+		version=$FULL_VERSION
 
-[image.system]
-filename=system.img
+		[bundle]
+		format=verity
 
-[image.boot]
-filename=boot.img
-EOF
-rm -f "$DATA/firmware-$BOARD.raucb"
-rauc bundle --cert="$UPDATE_CERT" --key="$UPDATE_KEY" --keyring="$UPDATE_CERT" \
-	"$bundle" "$DATA/firmware-$BOARD.raucb"
+		[image.system]
+		filename=system.img
 
-step "Done: $DATA/firmware-$BOARD.img (SD card), $DATA/firmware-$BOARD.raucb (update)"
+		[image.boot]
+		filename=boot.img
+	EOF
+	rauc bundle --cert="$UPDATE_CERT" --key="$UPDATE_KEY" --keyring="$UPDATE_CERT" \
+		"$TMP/bundle" "$TMP/out/$NAME.raucb"
+	mv "$built/$CONFIG.img" "$TMP/out/$NAME.img"
+	cp "$WORK/deploy-$FULL_VERSION"/*.sbom.zst "$TMP/out/$NAME.sbom.zst"
+fi
+
+# Only a complete build gets its directory
+mv "$TMP/out" "$OUT"
+step "Done: $OUT"
+ls -sh "$OUT"

@@ -11,7 +11,8 @@ OnFailure=firmware-rollback.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/firmware-app start
-TimeoutStartSec=4min
+# The first start also loads the images from the card
+TimeoutStartSec=15min
 
 [Install]
 RequiredBy=boot-complete.target

@@ -1,9 +1,9 @@
 # METABEGIN
 # X-Env-Layer-Name: firmware-app
 # X-Env-Layer-Category: firmware
-# X-Env-Layer-Desc: Runs the app's containers from a signed Docker Compose file and
-#  updates them separately from the system.
-# X-Env-Layer-Version: 0.1.0
+# X-Env-Layer-Desc: Runs the containers of a signed Docker Compose file and updates
+#  them separately from the system.
+# X-Env-Layer-Version: 0.2.0
 # X-Env-Layer-Requires: firmware-update
 #
 # X-Env-VarPrefix: fwapp
@@ -15,6 +15,13 @@
 # X-Env-Var-url-Required: n
 # X-Env-Var-url-Valid: string-or-empty
 # X-Env-Var-url-Set: y
+#
+# X-Env-Var-preload:
+# X-Env-Var-preload-Desc: Directory with the signed app file and its images, which
+#  the device installs on its first boot. Passed in by build.sh.
+# X-Env-Var-preload-Required: n
+# X-Env-Var-preload-Valid: string-or-empty
+# X-Env-Var-preload-Set: y
 # METAEND
 ---
 mmdebstrap:
@@ -28,5 +35,14 @@ mmdebstrap:
       if [ -n "${IGconf_fwapp_url:-}" ]; then
          mkdir -p "$1/etc/firmware"
          echo "$IGconf_fwapp_url" > "$1/etc/firmware/app-url"
+      fi
+    - |-
+      # On storage0, not in the slots: updates do not contain it
+      set -eu
+      if [ -n "${IGconf_fwapp_preload:-}" ] && [ -d "$IGconf_fwapp_preload/containers" ]; then
+         preload="$1/mnt/storage0/firmware/app/preload"
+         mkdir -p "$preload"
+         cp "$IGconf_fwapp_preload"/*.app "$preload/"
+         cp -R "$IGconf_fwapp_preload/containers" "$preload/"
       fi
     - $BDEBSTRAP_HOOKS/enable-units "$1" firmware-app firmware-app-update.timer

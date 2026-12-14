@@ -1,15 +1,15 @@
+# Raspberry Pi 4 with a 1024x600 screen.
+# To add a configuration, copy this file. Its name becomes the name of the image,
+# the hostname, and the name under which devices look for updates.
 include:
-  file: firmware-common.yaml
+  file: include/common.yaml
 
 device:
   layer: rpi4                  # uses the v8 kernel (4K pages)
-  hostname: firmware-pi4
-
-image:
-  name: firmware-pi4
 
 layer:
   lcd: lcd-1024x600            # remove if the device has a different screen
 
-fwupdate:
-  url: https://repo.lanteq.pl/firmware/firmware-pi4.raucb
+# Files in containers/, without .yaml
+containers:
+  - test-web

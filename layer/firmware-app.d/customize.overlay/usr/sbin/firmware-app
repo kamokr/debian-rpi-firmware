@@ -1,5 +1,6 @@
 #!/bin/bash
-# Run and update the app: a signed Docker Compose file with images pinned by digest.
+# Run and update the app: containers described by a signed Docker Compose file.
+# Their images are files next to it, in containers/, so no registry is needed.
 #   status             show the installed version and its containers
 #   start              start the installed app (done at every boot)
 #   check              install the app at the configured address if it is newer
@@ -9,6 +10,7 @@ set -euo pipefail
 
 APP=/mnt/storage0/firmware/app
 CURRENT=$APP/compose.yaml
+PRELOAD=$APP/preload          # from the SD card image, for the first boot
 KEYRING=/etc/rauc/keyring.pem
 MAX_ATTEMPTS=3
 START_TIMEOUT=120
@@ -19,27 +21,46 @@ version() { sed -n 's/^x-app-version: *"\?\([0-9]\+\.[0-9]\+\.[0-9]\+\)"\? *$/\1
 compose() { docker compose --project-name app --project-directory "$APP" --file "$@"; }
 up() { compose "$1" up --detach --remove-orphans --wait --wait-timeout "$START_TIMEOUT"; }
 
-# Download and verify; the result is $work/compose.yaml
-fetch() {
+download() {   # <source> <file>
 	case "$1" in
-		http://*|https://*) wget -q -T 30 -t 2 -O "$work/app.signed" "$1" || die "cannot download $1" ;;
-		*) cp "$1" "$work/app.signed" ;;
+		http://*|https://*) wget -q -T 30 -t 2 -O "$2" "$1" || die "cannot download $1" ;;
+		*) cp "$1" "$2" ;;
 	esac
+}
+
+# Get and verify the app file; the result is $work/compose.yaml
+fetch() {
+	source=$1
+	download "$source" "$work/app.signed"
 	openssl cms -verify -inform DER -in "$work/app.signed" -CAfile "$KEYRING" -purpose any \
 		-binary -out "$work/compose.yaml" 2>/dev/null || die "the signature is not valid"
+	. /etc/os-release     # IMAGE_ID is the name of the configuration
+	grep -qxF "x-app-config: $IMAGE_ID" "$work/compose.yaml" || die "this app is not for $IMAGE_ID"
 	new=$(version "$work/compose.yaml")
 	[[ -n "$new" ]] || die "no x-app-version in the app file"
 }
 
+# Get the images that the device does not have yet. The signed app file contains
+# their checksums.
+load_images() {
+	local name sum
+	while read -r name sum _; do
+		! docker image inspect "$name" >/dev/null 2>&1 || continue
+		echo "Loading $name"
+		download "$(dirname "$source")/containers/$sum.tar.gz" "$work/image"
+		[[ $(sha256sum < "$work/image") == "$sum  -" ]] || die "$name is damaged"
+		docker load --quiet --input "$work/image" >/dev/null
+		rm "$work/image"
+	done < <(sed -n 's/^- \(firmware\.local\/.*\)/\1/p' "$work/compose.yaml")
+}
+
 install_app() {   # [attempt number]
-	local images old=
-	images=$(compose "$work/compose.yaml" config --images) || die "not a valid Compose file"
-	[[ -n "$images" ]] && ! grep -qvE '@sha256:[0-9a-f]{64}$' <<< "$images" ||
-		die "every image must be pinned with @sha256:"
+	local old=
+	compose "$work/compose.yaml" config --quiet || die "not a valid Compose file"
 	[[ ! -f $CURRENT ]] || old=$(version "$CURRENT")
 
 	echo "Installing app $new${old:+ over $old}"
-	compose "$work/compose.yaml" pull --quiet     # the old version keeps running
+	load_images     # the old version keeps running
 	# Only now: a failed download says nothing about the app
 	[[ -z "${1:-}" ]] || echo "$new $1" > "$APP/attempts"
 	if up "$work/compose.yaml"; then
@@ -48,6 +69,7 @@ install_app() {   # [attempt number]
 		sync "$CURRENT.new"
 		mv "$CURRENT.new" "$CURRENT"
 		sync "$APP"
+		rm -rf "$PRELOAD"
 		docker image prune --all --force >/dev/null
 		echo "App $new is running"
 	elif [[ -n "$old" ]]; then
@@ -61,12 +83,15 @@ install_app() {   # [attempt number]
 }
 
 [[ $EUID -eq 0 ]] || die "must be run as root"
-mkdir -p "$APP"
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-if [[ ${1:-} == check || ${1:-} == install ]]; then
+if [[ ${1:-} == check || ${1:-} == install || ${1:-} == start ]]; then
 	exec 9> /run/firmware-app.lock
 	flock -n 9 || die "another app update is running"
+	rm -rf "$APP"/work.*     # left by a power cut
+fi
+mkdir -p "$APP"
+work=$(mktemp -d -p "$APP" work.XXXXXX)     # not in RAM: images can be large
+trap 'rm -rf "$work"' EXIT
+if [[ ${1:-} == check || ${1:-} == install ]]; then
 	[[ $(firmware-slot status) =~ trial:\ *no ]] || die "the system is on trial, try again later"
 fi
 
@@ -77,8 +102,14 @@ status)
 	compose "$CURRENT" ps
 	;;
 start)
-	[[ -f $CURRENT ]] || { echo "no app installed"; exit 0; }
-	up "$CURRENT"
+	if [[ -f $CURRENT ]]; then
+		up "$CURRENT"
+	elif compgen -G "$PRELOAD/*.app" >/dev/null; then
+		fetch "$PRELOAD"/*.app
+		install_app
+	else
+		echo "no app installed"
+	fi
 	;;
 install)
 	[[ $# -eq 2 ]] || die "usage: firmware-app install <file or address>"

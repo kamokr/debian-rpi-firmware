@@ -1,2 +1,8 @@
-# Build tool checkout, build output, QEMU disks and SSH keys
+# Private keys: SSH login and signing of updates. Back them up.
+/config/keys/
+# Number of the last build on this computer
+/config/build-number
+# Everything here can be built again
+/build/
+# Output of older versions of build.sh
 /data/

@@ -24,18 +24,87 @@ Updates need `rauc squashfs-tools`. To run the image in QEMU: `qemu-system-arm d
 ## Build
 
 ```sh
-./build.sh pi4    # or pi5
+./build.sh                # lists the configurations
+./build.sh firmware-pi4   # builds one of them
 ```
 
-The first run downloads rpi-image-gen into `data/` and generates a development SSH
-key pair there, and a key for signing updates. The results are:
+The first build downloads rpi-image-gen and creates two development keys in `config/keys/`:
+one to log in over SSH and one to sign updates. **Back up this directory.** Git ignores it,
+and devices in use only accept updates signed with that key.
 
-- `data/firmware-pi4.img`, to write to an SD card
-- `data/firmware-pi4.raucb`, a signed update for devices in use
+The results of each build are in `build/<config>/<version>/`:
 
-The version comes from the file `VERSION`. **Increase it for every release**: devices only
-install newer versions. `data/` is in `.gitignore`; keep it out of the repository, because
-it contains the private keys.
+| File | Use |
+|---|---|
+| `firmware-pi4-0.6.12.img` | write to an SD card |
+| `firmware-pi4-0.6.12.raucb` | signed update of the system |
+| `firmware-pi4-0.6.12.app` and `containers/` | signed update of the containers |
+| `firmware-pi4-0.6.12.sbom.zst` | list of the Debian packages in the system (SBOM) |
+| `compose.yaml` | readable copy of the `.app` file, with the source of each image |
+
+`build/` can be deleted at any time; everything in it can be built again.
+
+### Configurations
+
+Each file in `config/` is one product. To add one, copy `firmware-pi4.yaml`, for example to
+`config/kiosk.yaml`, and run `./build.sh kiosk`. The file name (lowercase letters, digits and
+`-`) becomes the name of the image, the hostname, and the identity for updates: a `kiosk`
+device refuses updates for `firmware-pi4`. **Do not rename a configuration that is in use.**
+
+A configuration selects the board, extra layers such as the screen, and the containers. It
+can override any setting of `config/include/common.yaml`, which all of them share.
+
+### Version numbers
+
+The version is the number in the file `VERSION`, such as `0.6`, followed by a build number:
+`0.6.12`. Every build gets the next number, so devices accept every new build as newer.
+Change `VERSION` by hand for a new release; it must never go down.
+
+The last build number is in `config/build-number`, which git ignores. If it is lost, or if
+you build on another computer, set the number yourself, higher than any before:
+
+```sh
+BUILD_NUMBER=40 ./build.sh firmware-pi4
+```
+
+### Containers
+
+Each file in `containers/` describes one or more containers as a normal Docker Compose file.
+A configuration lists the files it wants, without `.yaml`:
+
+```yaml
+containers:
+  - web
+  - database
+```
+
+```yaml
+# containers/web.yaml
+services:
+  web:
+    image: registry.example.com/web:1
+    restart: unless-stopped
+    ports: ["80:8080"]
+    healthcheck: ...
+```
+
+The build downloads the current image of each container and puts it into the SD card image
+and into the update. Devices therefore need no registry, and no internet on the first boot.
+
+- **Update a container:** build again. A tag like `web:1` gives the newest image with that
+  tag; to stay on one image, add its digest (`web:1@sha256:...`).
+- **Add or remove a container:** change the list, then build again.
+- **Build only the containers**, in seconds instead of minutes:
+  `./build.sh firmware-pi4 containers`.
+
+For a private registry, run `podman login` first. An image built on this computer works too:
+build it with `podman build --platform linux/arm64 -t web .` and use `image: localhost/web`.
+`build:`, `env_file:` and bind mounts of files next to the Compose file are not supported,
+because only the Compose file and the images reach the device.
+
+All containers of a configuration are updated together, as one version, but only those that
+changed are restarted. A device keeps its last containers if a configuration no longer
+lists any.
 
 ## Run on a real Pi
 
@@ -59,7 +128,7 @@ lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
 
 ```sh
 sudo umount /dev/sdX?*    # "not mounted" errors are fine
-sudo dd if=data/firmware-pi4.img of=/dev/sdX bs=4M oflag=direct conv=fsync status=progress
+sudo dd if=build/firmware-pi4/<version>/firmware-pi4-<version>.img of=/dev/sdX bs=4M oflag=direct conv=fsync status=progress
 ```
 
 `oflag=direct` bypasses the write cache, so the progress shows what was really written.
@@ -69,7 +138,7 @@ can write the image too, with *Use custom*; do not apply its OS customisation se
 Put the card in the Pi and turn it on. The wired port gets its address by DHCP:
 
 ```sh
-ssh -i data/id_ed25519 admin@<address>
+ssh -i config/keys/id_ed25519 admin@<address>
 ```
 
 ### Screen
@@ -87,22 +156,22 @@ shows `Cannot find any crtc or sizes`. The layer has two settings:
 
 ## Run in QEMU
 
-Pi 4 image only:
+Only for configurations with a Pi 4:
 
 ```sh
-./run.sh          # boot the default slot; "./run.sh b" boots slot B
-./run.sh try      # boot the other slot for a trial
-./ssh.sh          # log in as admin, from another terminal
-./run.sh clean    # delete the QEMU disk, to start again from a fresh image
+./run.sh firmware-pi4          # boot the default slot; add "a" or "b" to choose one
+./run.sh firmware-pi4 try      # boot the other slot for a trial
+./ssh.sh                       # log in as admin, from another terminal
+./run.sh firmware-pi4 clean    # delete the QEMU disk, to start again from a fresh image
 ```
 
-After a rebuild, run `./run.sh clean` to use the new image. The guest sees a little
+The disk is made from the newest image. After a rebuild, run `clean` to use the new one. The guest sees a little
 under 1 GB of RAM, like the smallest supported device. To run without a window, set
 `DISPLAY_MODE=none`. Other settings:
 
 ```sh
-CARD_SIZE=16G ./run.sh                       # for a new disk; a power of two
-EXTRA_DISKS="disk1.img disk2.img" ./run.sh   # attach image files as USB disks
+CARD_SIZE=16G ./run.sh firmware-pi4                       # for a new disk; a power of two
+EXTRA_DISKS="disk1.img disk2.img" ./run.sh firmware-pi4   # attach image files as USB disks
 ```
 
 QEMU does not run the Pi's boot firmware and has no usable watchdog, so automatic
@@ -120,13 +189,19 @@ rollback can only be tested on a real Pi.
 ## Updates and rollback
 
 There are two kinds of updates, both signed: the **system** (RAUC bundle, A/B slots) and
-the **app** (Docker containers). Devices look for them every night at the addresses in
-`config/`:
+the **containers**. Devices look for them every night on the server set in
+`config/include/common.yaml`:
 
-| File on the server | Made by | Checked |
+| On the server | From the build | Checked |
 |---|---|---|
-| `firmware-pi4.raucb`, `firmware-pi5.raucb` | `./build.sh` | 03:00 to 04:00 |
-| `app.signed` | `./sign-app.sh` | 04:30 to 05:30 |
+| `firmware-pi4.raucb` | `firmware-pi4-<version>.raucb` | 03:00 to 04:00 |
+| `firmware-pi4.app` | `firmware-pi4-<version>.app` | 04:30 to 05:30 |
+| `containers/` | all files in `containers/` | with the `.app` file |
+
+The names on the server have no version, so that devices always find the newest one. Make
+them symbolic links to the versioned files, or rename the files. Copy `containers/` first,
+then change the `.app` file. The files in `containers/` are named after their content, so
+all configurations and versions can share one directory.
 
 Any web server will do, if it supports range requests. To use other addresses on a single
 device, write them to `/mnt/storage0/config/update-url` and `app-url`. To check at once, run
@@ -151,38 +226,23 @@ default. Otherwise the device returns to the old system:
 After three failed trials a version is not tried again. Devices refuse bundles that are
 older than the running system, for another board, or not signed with the right key.
 
-To install a new build on a device over SSH, without a server:
+To install the newest build on a device over SSH, without a server:
 
 ```sh
-./update.sh <address>    # add pi5 for the Pi 5 image
+./update.sh <address> firmware-pi4               # system and containers
+./update.sh <address> firmware-pi4 containers    # only the containers, no restart
 ```
 
 On the device, `sudo firmware-slot status` shows the running and the default slot, and
 `sudo firmware-slot try` starts a trial of the other slot, for example to go back to the
 previous version.
 
-### App
+### Containers on the device
 
-The app is a Docker Compose file with two extra rules: it has a version, and every image is
-pinned by digest. `examples/test-app` is a minimal one.
-
-```yaml
-x-app-version: 1.0.0
-services:
-  web:
-    image: registry.example.com/web:1.0.0@sha256:...
-    restart: unless-stopped
-    healthcheck: ...
-```
-
-```sh
-./sign-app.sh examples/test-app/compose.yaml    # writes data/app.signed
-```
-
-The device downloads the new images while the old version keeps running, and then switches.
-If the containers are not healthy within 2 minutes, it starts the old version again; after
-three failed attempts it stops trying. Without a `healthcheck`, a container counts as
-healthy as soon as it runs. The images must be in a registry that the device can reach.
+The device downloads only images it does not have yet, checks them against the signed file,
+and loads them while the old version keeps running. Then it switches. If the containers are
+not healthy within 2 minutes, it starts the old version again; after three failed attempts
+it stops trying. Without a `healthcheck`, a container counts as healthy as soon as it runs.
 
 `sudo firmware-app status` shows the installed version. Named volumes are kept across
 updates.

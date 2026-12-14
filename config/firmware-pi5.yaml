@@ -1,12 +1,10 @@
+# Raspberry Pi 5. See firmware-pi4.yaml for how to add a configuration.
 include:
-  file: firmware-common.yaml
+  file: include/common.yaml
 
 device:
   layer: rpi5                  # uses the v8 kernel (4K pages)
-  hostname: firmware-pi5
 
-image:
-  name: firmware-pi5
-
-fwupdate:
-  url: https://repo.lanteq.pl/firmware/firmware-pi5.raucb
+# Files in containers/, without .yaml
+containers:
+  - test-web
