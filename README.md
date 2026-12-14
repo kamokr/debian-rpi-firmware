@@ -166,13 +166,13 @@ ssh -i config/keys/id_ed25519 admin@<address>
 
 ### Screen
 
-`config/firmware-pi4/config.yaml` includes the layer `waveshare-7inch-HDMI-LCD-C-1024x600`. It is
-for the [Waveshare 7inch HDMI LCD (C)](https://www.waveshare.com/wiki/7inch_HDMI_LCD_%28C%29)
+`config/firmware-pi4/config.yaml` includes the layer
+`waveshare-7inch-HDMI-LCD-C-1024x600`. It is for the [Waveshare 7inch HDMI LCD (C)](https://www.waveshare.com/wiki/7inch_HDMI_LCD_%28C%29)
 and sets a fixed mode on both HDMI ports. **Remove it if the device has a different screen.**
 
 This panel only offers a mode with odd horizontal timings. The Pi 4 cannot show such a mode,
-so the picture disappears when Linux loads its HDMI driver. `dmesg` then
-shows `Cannot find any crtc or sizes`. The layer has two settings:
+so the picture disappears when Linux loads its HDMI driver. `dmesg` then shows
+`Cannot find any crtc or sizes`. The layer has two settings:
 
 - `hdmi_cvt` in `config.txt`, for the first messages. The Linux driver ignores it.
 - `video=` on the kernel command line, for everything after that. It asks for 59 Hz on
@@ -189,11 +189,12 @@ Only for configurations with a Pi 4:
 ./run.sh firmware-pi4 clean    # delete the QEMU disk, to start again from a fresh image
 ```
 
-The disk is made from the newest image. After a rebuild, run `clean` to use the new one. The guest sees a little
-under 1 GB of RAM, like the smallest supported device. To run without a window, set
-`DISPLAY_MODE=none`. Other settings:
+The disk is made from the newest image. After a rebuild, run `clean` to use the new one. The
+guest sees a little under 1 GB of RAM, like the smallest supported device. Settings:
 
 ```sh
+DISPLAY_MODE=none ./run.sh firmware-pi4                   # without a window
+SSH_PORT=2223 ./run.sh firmware-pi4                       # set it for ssh.sh too; default 2222
 CARD_SIZE=16G ./run.sh firmware-pi4                       # for a new disk; a power of two
 EXTRA_DISKS="disk1.img disk2.img" ./run.sh firmware-pi4   # attach image files as USB disks
 ```
@@ -250,7 +251,7 @@ With `./publish.sh firmware-pi4 prepare`, the files are only collected in `build
 
 Any web server will do, if it supports range requests. To use another server for a single
 device, write its address to `/mnt/storage0/config/update-server`. To check at once, run
-`sudo firmware-update check` or `sudo firmware-app check`.
+[`sudo firmware-update check`](#firmware-update) or [`sudo firmware-app check`](#firmware-app).
 
 **The generated signing key is for development only.** Anyone who has it can install
 software on all devices that trust it.
@@ -269,16 +270,15 @@ default. Otherwise the device returns to the old system:
 | System freezes | hardware watchdog: 90 s until systemd runs, then 15 s |
 
 After three failed trials a version is not tried again. Devices refuse bundles that are
-older than the running system, for another board, or not signed with the right key.
+older than the running system, for another configuration, or not signed with the right key.
 
 To install the newest build on a device over SSH, without a server:
 
 ```sh
 ./update.sh <address> firmware-pi4               # system and containers
+./update.sh <address> firmware-pi4 system        # only the system
 ./update.sh <address> firmware-pi4 containers    # only the containers, no restart
 ```
-
-On the device, `sudo firmware-slot status` shows the running and the default slot.
 
 To go back to the previous version, pause the nightly updates first, or the device installs
 the newest version again the next night:
@@ -289,9 +289,8 @@ sudo firmware-slot try       # restarts into the other slot
 ```
 
 The other system becomes the default as soon as it passes its health check, usually within a
-minute. `hold` pauses the system and the containers, survives restarts and is shown by
-`firmware-slot status`. **A device on hold gets no security updates**, so end it when you can
-with `sudo firmware-update resume`.
+minute. See [firmware-slot](#firmware-slot) and [firmware-update](#firmware-update) for
+details.
 
 ### Containers on the device
 
@@ -300,8 +299,8 @@ and loads them while the old version keeps running. Then it switches. If the con
 not healthy within 2 minutes, it starts the old version again; after three failed attempts
 it stops trying. Without a `healthcheck`, a container counts as healthy as soon as it runs.
 
-`sudo firmware-app status` shows the installed version. Named volumes are kept across
-updates.
+Named volumes are kept across updates. The command for the containers is
+[firmware-app](#firmware-app).
 
 ### Health check
 
@@ -327,6 +326,133 @@ RequiredBy=boot-complete.target
 After the trial, a failed check is only logged. A new version must be able to share
 Docker's data and `/mnt/storage0` with the old one, because a rollback does not undo
 changes made there.
+
+## Commands on the device
+
+All of them need root, so run them with `sudo`.
+
+| Command | Purpose |
+|---|---|
+| [firmware-slot](#firmware-slot) | show the two system slots and switch between them |
+| [firmware-update](#firmware-update) | update the system, pause the nightly updates |
+| [firmware-app](#firmware-app) | show, start and update the containers |
+| [storage-format](#storage-format) | prepare an optional disk |
+
+### firmware-slot
+
+The system exists twice, in slot a and slot b. The **default** slot starts after every normal
+restart. The other one can only be started for a **trial**. The device does the steps of a
+trial by itself, so `confirm` and `rollback` are rarely needed by hand.
+
+| Command | Effect |
+|---|---|
+| `firmware-slot status` | Shows the slots, the version and whether updates are on hold. |
+| `firmware-slot try` | Restarts into the other slot for a trial. |
+| `firmware-slot confirm` | Ends a trial: keeps the running slot as the new default. |
+| `firmware-slot rollback` | Ends a trial: restarts into the previous slot. |
+
+**status** prints, for example:
+
+```
+running: b                  the slot in use now
+default: b                  the slot that starts after a normal restart
+trial:   no                 yes: the running slot is not the default yet
+version: 0.6.17+46e85f9     version of the running system and its source commit
+updates: automatic          or: on hold since <date>
+```
+
+**try** restarts the device at once. If the other system passes its health check, it
+**becomes the default**: `try` is a real switch, not a preview. To return, run `try` again.
+It refuses if the other slot holds no complete system, for example after an interrupted
+update, or if the running slot is itself on trial. It also notes whether the network works
+now, because the health check then requires it in the other system.
+
+**confirm** is what the device runs when all health checks have passed. Run by hand, it
+**does not wait for the checks**: the slot becomes the default immediately, and the device no
+longer returns to the old system by itself. Use it only to keep a system although you know
+that a check will fail, for example because the network cable was removed on purpose.
+
+**rollback** is what the device runs when a health check fails or the trial takes longer than
+5 minutes. Run by hand, it ends a trial early and restarts into the previous slot, which is
+still the default. Any other restart during a trial has the same effect. If `firmware-update
+check` installed the version, the device tries it again the next night, up to three times in
+all. To prevent that, use `firmware-update hold`.
+
+Without a trial, `confirm` and `rollback` change nothing and say so. A trial usually ends less
+than a minute after the boot. After that, use `try`, not `rollback`, to get back to the other
+system. To see how a trial ended, look at the log of the boot it ran in:
+
+```sh
+sudo journalctl -b -u firmware-health -u firmware-app -u firmware-confirm -u firmware-rollback
+```
+
+### firmware-update
+
+| Command | Effect |
+|---|---|
+| `firmware-update check` | Installs the newest system from the update server, if it is newer. |
+| `firmware-update install <source>` | Installs a certain `.raucb` file, from a path or an http(s) address. |
+| `firmware-update hold` | Pauses the nightly updates of the system and the containers. |
+| `firmware-update resume` | Allows the nightly updates again. |
+
+**check** is what runs every night. It installs a newer version into the other slot and
+**restarts the device** for a trial. After three failed attempts it gives up that version.
+
+**install** also restarts the device for a trial. It accepts the running version again, but no
+older one. It ignores the number of failed attempts, so it can retry a version that `check`
+has given up.
+
+**hold** stays in force across restarts and slot switches until `resume`. `check` and `install`
+still work by hand. **A device on hold gets no security updates**, and the hold does not end
+by itself. Systems before 0.6.16 ignore it.
+
+`check` and `install` refuse to run while the system is on trial, because they would overwrite
+the old system, which the device needs for a rollback.
+
+### firmware-app
+
+| Command | Effect |
+|---|---|
+| `firmware-app status` | Shows the installed version and its containers. |
+| `firmware-app start` | Starts the installed containers and waits until they are healthy. |
+| `firmware-app check` | Installs the newest containers from the update server, if they are newer. |
+| `firmware-app install <source>` | Installs a certain `.app` file, from a path or an http(s) address. |
+
+**start** runs at every boot. On the first boot it installs the containers that came with the
+SD card image. Run it by hand to start containers that were stopped.
+
+**check** is what runs every night. After three failed attempts it gives up a version.
+
+**install** expects the directory `containers/` of the same build next to the `.app` file. It
+accepts the installed version again, but no older one, and ignores the number of failed
+attempts.
+
+`check` and `install` do not restart the device, and they refuse to run while the system is on
+trial. If the new containers do not become healthy, they start the old ones again.
+
+### storage-format
+
+```sh
+sudo storage-format [--force] <1-9> <device>
+```
+
+Formats a disk with ext4, gives it the label `STORAGE<number>` and mounts it as
+`/mnt/storage<number>`. **Everything on the disk is lost.** It refuses the system card, a disk
+that is in use, and a number that another connected disk already has. It erases a disk that is
+not empty only with `--force`.
+
+## Scripts on the build computer
+
+| Script | Purpose |
+|---|---|
+| `./build.sh` | List the configurations. |
+| `./build.sh <config> [containers]` | [Build](#build) images and updates, or only the containers. |
+| `./publish.sh <config> [prepare]` | [Upload](#updates-and-rollback) the newest updates to the server, or only collect the files. |
+| `./update.sh <address> <config> [system]` | Install the newest build on a device [over SSH](#system). `containers` instead of `system` installs only those. |
+| `./run.sh <config> [a, b, try or clean]` | Run the newest image [in QEMU](#run-in-qemu). |
+| `./ssh.sh [command]` | Log in to QEMU, or run a command there. |
+
+`build.sh` and `publish.sh` also accept `all` instead of a configuration.
 
 ## Storage
 
@@ -357,6 +483,8 @@ not delay the boot. To prepare a disk (**this erases it**):
 ```sh
 sudo storage-format 1 /dev/sda    # becomes /mnt/storage1
 ```
+
+See [storage-format](#storage-format) for what it refuses to erase.
 
 If a disk is missing, its mount point is an empty directory on the read-only root, so
 writes to it fail instead of landing on the system card.

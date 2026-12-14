@@ -20,6 +20,8 @@ set-state)
 	# slot cannot start, so an interrupted update never looks complete.
 	if [[ $3 == bad ]]; then
 		[[ $2 != "$(slot running)" ]]
+		# During a trial the other slot is the one to return to
+		[[ "$(slot trial)" == no ]] || { echo "refused: the system is on trial" >&2; exit 1; }
 		dd if=/dev/zero of=$other_boot bs=1M count=1 conv=fsync status=none
 	fi
 	;;
