@@ -1,4 +1,4 @@
-# 1024x600 LCD on either HDMI port: picture during early boot. The kernel gets its
+# Waveshare 7inch HDMI LCD (C) on either HDMI port: picture during early boot. The kernel gets its
 # mode from video= in cmdline.txt.
 hdmi_group:0=2
 hdmi_mode:0=87

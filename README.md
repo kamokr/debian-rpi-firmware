@@ -166,11 +166,12 @@ ssh -i config/keys/id_ed25519 admin@<address>
 
 ### Screen
 
-`config/firmware-pi4/config.yaml` includes the layer `lcd-1024x600`, which sets a fixed mode on
-both HDMI ports. **Remove it if the device has a different screen.**
+`config/firmware-pi4/config.yaml` includes the layer `waveshare-7inch-HDMI-LCD-C-1024x600`. It is
+for the [Waveshare 7inch HDMI LCD (C)](https://www.waveshare.com/wiki/7inch_HDMI_LCD_%28C%29)
+and sets a fixed mode on both HDMI ports. **Remove it if the device has a different screen.**
 
-It is needed for panels that only offer a mode with odd horizontal timings. The Pi 4 cannot
-show such a mode, so the picture disappears when Linux loads its HDMI driver. `dmesg` then
+This panel only offers a mode with odd horizontal timings. The Pi 4 cannot show such a mode,
+so the picture disappears when Linux loads its HDMI driver. `dmesg` then
 shows `Cannot find any crtc or sizes`. The layer has two settings:
 
 - `hdmi_cvt` in `config.txt`, for the first messages. The Linux driver ignores it.

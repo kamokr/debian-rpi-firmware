@@ -1,4 +1,4 @@
-# Raspberry Pi 4 with a 1024x600 screen.
+# Raspberry Pi 4 with a Waveshare 7inch HDMI LCD (C).
 # To add a configuration, copy this directory. Its name becomes the name of the
 # image, the hostname, and the name under which devices look for updates.
 include:
@@ -8,7 +8,8 @@ device:
   layer: rpi4                  # uses the v8 kernel (4K pages)
 
 layer:
-  lcd: lcd-1024x600            # remove if the device has a different screen
+  # Remove if the device has a different screen
+  lcd: waveshare-7inch-HDMI-LCD-C-1024x600
 
 containers:
   test_web: shared/containers/test-web.yaml
