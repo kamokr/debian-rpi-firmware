@@ -251,6 +251,44 @@ so the picture disappears when Linux loads its HDMI driver. `dmesg` then shows
 - `video=` on the kernel command line, for everything after that. It asks for 59 Hz on
   purpose: with 60 Hz the kernel would pick the panel's own unusable mode again.
 
+#### Hide the bootloader screen
+
+Before `config.txt` is read, the Pi's bootloader can show a screen of its own, with a logo and
+white text. Its resolution cannot be set, and it looks bad on this panel. `HDMI_DELAY=30` hides
+it for the first 30 seconds instead of 5; fatal errors are still shown at once. The setting is
+stored on the board, not on the SD card, so **do this once for every Pi**. Updates do not change it.
+
+Do not use `rpi-eeprom-config --edit` or `--apply` on the device: they leave the new bootloader in
+the boot partition of a slot, where the Pi may not find it. Use a spare card instead.
+
+1. On the Pi, make a bootloader image from the current settings plus the new one:
+
+   ```sh
+   cd /tmp
+   sudo rpi-eeprom-config | grep -v '^HDMI_DELAY=' > boot.conf
+   printf '\n[all]\nHDMI_DELAY=30\n' >> boot.conf
+   rpi-eeprom-config --config boot.conf --out pieeprom.bin \
+       /usr/lib/firmware/raspberrypi/bootloader-2711/latest/pieeprom-2026-10-30.bin
+   rpi-eeprom-digest -i pieeprom.bin -o pieeprom.sig
+   rpi-eeprom-config pieeprom.bin    # check: shows the settings, with HDMI_DELAY=30
+   ```
+
+2. On the build computer, copy both files from the Pi:
+
+   ```sh
+   scp -i config/keys/id_ed25519 'admin@<address>:/tmp/pieeprom.*' .
+   ```
+
+3. Write the *SD Card Boot* bootloader card [as above](#run-on-a-real-pi), then replace
+   `pieeprom.bin` and `pieeprom.sig` on it with these two files. Always replace both: the
+   second is the checksum of the first.
+4. Boot the Pi from that card. When the green LED blinks steadily, turn the Pi off and put its
+   own card back. `sudo rpi-eeprom-config` now shows `HDMI_DELAY=30`.
+
+If a network install screen still appears after power-on, repeat this with
+`NET_INSTALL_AT_POWER_ON=0` as another line at the end of `boot.conf`. The default settings turn
+that screen on.
+
 ## Run in QEMU
 
 Only for configurations with a Pi 4:
