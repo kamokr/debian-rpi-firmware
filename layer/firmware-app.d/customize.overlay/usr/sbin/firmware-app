@@ -17,7 +17,7 @@ START_TIMEOUT=120
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 newer() { [[ $1 != "$2" && $(printf '%s\n' "$1" "$2" | sort -V | tail -1) == "$1" ]]; }
-version() { sed -n 's/^x-app-version: *"\?\([0-9]\+\.[0-9]\+\.[0-9]\+\)"\? *$/\1/p' "$1"; }
+version() { sed -n 's/^x-app-version: *"\?\([0-9]\+\.[0-9]\+\.[0-9]\+\(-[0-9]\+\)\?\)"\? *$/\1/p' "$1"; }
 compose() { docker compose --project-name app --project-directory "$APP" --file "$@"; }
 up() { compose "$1" up --detach --remove-orphans --wait --wait-timeout "$START_TIMEOUT"; }
 

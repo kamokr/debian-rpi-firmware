@@ -18,7 +18,7 @@ base="${server%/}/$IMAGE_ID"
 latest=$(wget -q -T 30 -t 2 -O - "$base/latest") || die "cannot download $base/latest"
 while read -r kind version; do
 	[[ $kind == "$1" ]] || continue
-	[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected content in $base/latest"
+	[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]] || die "unexpected content in $base/latest"
 	echo "$version $base/$version/$IMAGE_ID-$version"
 	break
 done <<< "$latest"

@@ -109,9 +109,18 @@ After a change in `shared/`, build and publish all products that use it.
 
 ### Version numbers
 
-Each product has its own version: the number in its file `VERSION`, such as `0.6`, followed
-by its build number: `0.6.12`. Every build gets the next number, so devices accept every new
-build as newer. Change `VERSION` by hand for a new release; it must never go down.
+Each product has its own version: the number in its file `VERSION`, with two or three parts,
+followed by its build number:
+
+| `VERSION` | Version of build 12 |
+|---|---|
+| `0.6` | `0.6.12` |
+| `0.6.0` | `0.6.0-12` |
+
+Every build gets the next number, so devices accept every new build as newer. Change `VERSION`
+by hand for a new release; it must never go down. When you change from two to three parts,
+raise the first or second part as well, for example from `0.6` to `0.7.0`: `0.6.1-13` would
+be older than `0.6.12`.
 
 The last build number is in `build-number` next to it, which git ignores. If it is lost, or
 if you build on another computer, set the number yourself, higher than any before:

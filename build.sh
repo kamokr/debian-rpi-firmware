@@ -49,7 +49,7 @@ if [[ "${2:-}" == clean ]]; then
 	done
 	step "Deleting old builds of $CONFIG"
 	while read -r version; do
-		[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+		[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]] || continue
 		if [[ "$keep" == *" $version "* ]]; then
 			echo "keep   $version"
 		else
@@ -84,13 +84,15 @@ fi
 
 # Every build gets a new number, also a failed one
 RELEASE="$(cat "$DIR/config/$CONFIG/VERSION")"
-[[ "$RELEASE" =~ ^[0-9]+\.[0-9]+$ ]] || die "config/$CONFIG/VERSION must look like 1.2"
+[[ "$RELEASE" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "config/$CONFIG/VERSION must look like 1.2 or 1.2.3"
 last=0
 [[ ! -f "$COUNTER" ]] || last="$(< "$COUNTER")"
 NUMBER="${BUILD_NUMBER:-$((last + 1))}"
 [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || die "the build number must be a positive number, not '$NUMBER'"
 ((NUMBER <= last)) || echo "$NUMBER" > "$COUNTER"
+# 1.2 -> 1.2.<number>, 1.2.3 -> 1.2.3-<number>: RAUC does not accept four parts
 VERSION="$RELEASE.$NUMBER"
+[[ "$RELEASE" != *.*.* ]] || VERSION="$RELEASE-$NUMBER"
 NAME="$CONFIG-$VERSION"
 OUT="$BUILD/$CONFIG/$VERSION"
 [[ ! -e "$OUT" ]] || die "$OUT exists already"
