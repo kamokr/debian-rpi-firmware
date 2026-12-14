@@ -1,10 +1,34 @@
 # debian-rpi-firmware
 
-Debian 13 firmware base for Raspberry Pi 4 and 5: read-only root, A/B slots and
-Docker, built with [rpi-image-gen](https://github.com/raspberrypi/rpi-image-gen).
+Firmware for devices based on the Raspberry Pi 4 and 5, built on Debian 13 with
+[rpi-image-gen](https://github.com/raspberrypi/rpi-image-gen). One repository can hold
+several products, each with its own settings, version and updates.
 
-**Status: early development.** The Pi 4 image boots in QEMU and on a real Pi 4. The Pi 5
-image builds but has not been booted.
+- **Read-only system in two slots (A/B).** An update goes into the unused slot and is kept
+  only if it passes a health check. Otherwise the device returns to the old system.
+- **Apps in Docker containers**, updated separately from the system. Their images come from a
+  registry or from the app's own directory, and are included in the SD card image.
+- **Signed updates** from an ordinary web server, installed every night.
+- **Data on its own partition**, kept across updates, with support for extra disks.
+
+## Status
+
+**In development, not ready for production.**
+
+| | Raspberry Pi 4 | Raspberry Pi 5 |
+|---|---|---|
+| Image builds | yes | yes |
+| Runs on real hardware | yes, also with a 1024x600 LCD | not tested |
+| Updates and rollback | tested, also with power cuts and crashes | not tested |
+| Runs in QEMU | yes, without automatic rollback | not supported |
+
+Still missing for production:
+
+- The key that signs updates is an unprotected file on the build computer.
+- The development login is in every image: user `admin`, with an SSH key and `sudo` without
+  a password.
+- There is no secure boot, so someone with access to the SD card can change the system.
+- There is no process yet for tracking security fixes, or for writing cards in a factory.
 
 ## Requirements
 
