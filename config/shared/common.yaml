@@ -11,7 +11,7 @@ image:
   layer: image-rota            # GPT, A/B slots, read-only erofs root
   boot_part_size: 128M         # per slot
   system_part_size: 1G         # per slot
-  data_part_size: 4G           # storage0; grows to fill the card on first boot
+  data_part_size: 1G           # storage0; grows to fill the card on first boot
   persistent_dir: /mnt/storage0
 
 fs:
