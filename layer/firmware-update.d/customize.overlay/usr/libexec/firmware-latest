@@ -1,0 +1,24 @@
+#!/bin/bash
+# Ask the update server for the newest version: firmware-latest <system|containers>
+# Prints the version and the address of its file without the extension, or nothing
+# if the server has none. The server's file <configuration>/latest looks like this:
+#   system 1.2.3
+#   containers 1.2.4
+# It is not signed, so it is only a hint: the update itself is verified.
+set -euo pipefail
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+for file in /mnt/storage0/config/update-server /etc/firmware/update-server; do
+	[[ ! -s $file ]] || { server=$(<"$file"); break; }
+done
+[[ -n "${server:-}" ]] || die "no update server configured"
+. /etc/os-release     # IMAGE_ID is the name of the configuration
+base="${server%/}/$IMAGE_ID"
+latest=$(wget -q -T 30 -t 2 -O - "$base/latest") || die "cannot download $base/latest"
+while read -r kind version; do
+	[[ $kind == "$1" ]] || continue
+	[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected content in $base/latest"
+	echo "$version $base/$version/$IMAGE_ID-$version"
+	break
+done <<< "$latest"

@@ -1,7 +1,7 @@
 [Unit]
 Description=Check for an app update
-ConditionPathExists=|/mnt/storage0/config/app-url
-ConditionPathExists=|/etc/firmware/app-url
+ConditionPathExists=|/mnt/storage0/config/update-server
+ConditionPathExists=|/etc/firmware/update-server
 RequiresMountsFor=/mnt/storage0
 Requires=docker.service
 After=docker.service firmware-app.service

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build a firmware image and its updates: ./build.sh <config> [containers]
+# Build a firmware image and its updates: ./build.sh <config>|all [containers]
 #   containers   build only the update for the containers, which is much faster
 # The results are in build/<config>/<version>/.
 set -euo pipefail
-USAGE="usage: $0 <config> [containers]"
+USAGE="usage: $0 <config>|all [containers]"
 
 # rpi-image-gen release, pinned by commit so that builds do not change by themselves
 RIG_URL=https://github.com/raspberrypi/rpi-image-gen.git
@@ -12,16 +12,24 @@ RIG_COMMIT=465677024ad3396144819fdb81646cce882af14f
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/common.sh"
-RIG="$BUILD/rpi-image-gen"
 WORK="$BUILD/work"
 SSH_KEY="$KEYS/id_ed25519"
 UPDATE_KEY="$KEYS/update.key.pem"     # private, signs updates
 UPDATE_CERT="$KEYS/update.cert.pem"   # goes into the image
-COUNTER="$DIR/config/build-number"
 
 CONFIG="${1:-}"
-need_config "$CONFIG"
+[[ "$CONFIG" == all ]] || need_config "$CONFIG"
 [[ $# -eq 1 || "$*" == "$CONFIG containers" ]] || die "$USAGE"
+if [[ "$CONFIG" == all ]]; then
+	[[ -z "${BUILD_NUMBER:-}" ]] || die "BUILD_NUMBER needs a single configuration"
+	mapfile -t configs < <(list_configs)
+	for CONFIG in "${configs[@]}"; do
+		"$DIR/build.sh" "$CONFIG" "${@:2}"
+	done
+	step "Built ${configs[*]}"
+	exit 0
+fi
+COUNTER="$DIR/config/$CONFIG/build-number"
 ONLY_CONTAINERS="${2:-}"
 for tool in git ssh-keygen openssl python3 mmdebstrap podman newuidmap rauc mksquashfs; do
 	command -v "$tool" >/dev/null || die "$tool not found, see Requirements in README.md"
@@ -54,8 +62,8 @@ if [[ ! -f "$UPDATE_KEY" ]]; then
 fi
 
 # Every build gets a new number, also a failed one
-RELEASE="$(< "$DIR/VERSION")"
-[[ "$RELEASE" =~ ^[0-9]+\.[0-9]+$ ]] || die "VERSION must look like 1.2"
+RELEASE="$(cat "$DIR/config/$CONFIG/VERSION")"
+[[ "$RELEASE" =~ ^[0-9]+\.[0-9]+$ ]] || die "config/$CONFIG/VERSION must look like 1.2"
 last=0
 [[ ! -f "$COUNTER" ]] || last="$(< "$COUNTER")"
 NUMBER="${BUILD_NUMBER:-$((last + 1))}"
@@ -69,31 +77,29 @@ OUT="$BUILD/$CONFIG/$VERSION"
 FULL_VERSION="$VERSION+$(git -C "$DIR" describe --always --dirty --exclude='*')"
 
 # podman unshare: the files in work/ belong to the build's own user IDs
-TMP="$(mktemp -d -p "$WORK")"
 cleanup() {
-	podman unshare rm -rf "$TMP" "$WORK/chroot-$FULL_VERSION" "$WORK/deploy-$FULL_VERSION" \
-		"$WORK/image-$CONFIG-$FULL_VERSION"
+	podman unshare rm -rf "$WORK"/{tmp.*,chroot-*,deploy-*,image-*}
 }
+cleanup     # left by a build that was killed
 trap cleanup EXIT
+TMP="$(mktemp -d -p "$WORK")"
 mkdir "$TMP/out" "$TMP/bundle"
 
 step "Building $NAME"
-"$RIG/rpi-image-gen" config "$DIR/config/$CONFIG.yaml" --path "$DIR/config" \
-	--write-to "$TMP/config.env" >/dev/null
-mapfile -t containers < <(sed -n 's/^IGconf_containers_[0-9]*="\(.*\)"$/\1/p' "$TMP/config.env")
-if [[ ${#containers[@]} -gt 0 ]]; then
-	step "Fetching containers: ${containers[*]}"
-	files=("${containers[@]/#/$DIR/containers/}")
-	python3 "$DIR/lib/containers.py" "$CONFIG" "$VERSION" "$TMP/out" "${files[@]/%/.yaml}"
+list="$(containers "$CONFIG")"
+if [[ -n "$list" ]]; then
+	step "Fetching containers"
+	mapfile -t files <<< "$list"
+	(cd "$DIR/config" && python3 "$DIR/lib/containers.py" "$CONFIG" "$VERSION" "$TMP/out" "${files[@]}")
 	openssl cms -sign -binary -nodetach -outform DER -md sha256 -in "$TMP/out/compose.yaml" \
 		-out "$TMP/out/$NAME.app" -signer "$UPDATE_CERT" -inkey "$UPDATE_KEY"
 elif [[ -n "$ONLY_CONTAINERS" ]]; then
-	die "config/$CONFIG.yaml lists no containers"
+	die "config/$CONFIG/config.yaml lists no containers"
 fi
 
 if [[ -z "$ONLY_CONTAINERS" ]]; then
 	step "Building the system"
-	"$RIG/rpi-image-gen" build -S "$DIR" -B "$WORK" -c "$CONFIG.yaml" -- \
+	"$RIG/rpi-image-gen" build -S "$DIR" -B "$WORK" -c "$DIR/config/$CONFIG/config.yaml" -- \
 		IGconf_image_name="$CONFIG" \
 		IGconf_device_hostname="$CONFIG" \
 		IGconf_ssh_pubkey_user1="$SSH_KEY.pub" \

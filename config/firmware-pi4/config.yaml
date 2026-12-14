@@ -1,0 +1,14 @@
+# Raspberry Pi 4 with a 1024x600 screen.
+# To add a configuration, copy this directory. Its name becomes the name of the
+# image, the hostname, and the name under which devices look for updates.
+include:
+  file: shared/common.yaml     # paths start in config/
+
+device:
+  layer: rpi4                  # uses the v8 kernel (4K pages)
+
+layer:
+  lcd: lcd-1024x600            # remove if the device has a different screen
+
+containers:
+  test_web: shared/containers/test-web.yaml

@@ -3,7 +3,7 @@
 # Their images are files next to it, in containers/, so no registry is needed.
 #   status             show the installed version and its containers
 #   start              start the installed app (done at every boot)
-#   check              install the app at the configured address if it is newer
+#   check              install the newest app from the update server if it is newer
 #   install <source>   install this signed app file (file or http(s) address)
 # A new version that does not become healthy is replaced by the old one again.
 set -euo pipefail
@@ -119,11 +119,9 @@ install)
 	install_app
 	;;
 check)
-	for file in /mnt/storage0/config/app-url /etc/firmware/app-url; do
-		[[ ! -s $file ]] || { url=$(<"$file"); break; }
-	done
-	[[ -n "${url:-}" ]] || die "no app address configured"
-	fetch "$url"
+	latest=$(/usr/libexec/firmware-latest containers)
+	[[ -n "$latest" ]] || { echo "the update server has no app"; exit 0; }
+	fetch "${latest#* }.app"
 	if [[ -f $CURRENT ]] && ! newer "$new" "$(version "$CURRENT")"; then
 		echo "Up to date: running $(version "$CURRENT"), available $new"
 		exit 0

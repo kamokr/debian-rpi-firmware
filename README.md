@@ -26,6 +26,7 @@ Updates need `rauc squashfs-tools`. To run the image in QEMU: `qemu-system-arm d
 ```sh
 ./build.sh                # lists the configurations
 ./build.sh firmware-pi4   # builds one of them
+./build.sh all            # builds all of them
 ```
 
 The first build downloads rpi-image-gen and creates two development keys in `config/keys/`:
@@ -46,22 +47,41 @@ The results of each build are in `build/<config>/<version>/`:
 
 ### Configurations
 
-Each file in `config/` is one product. To add one, copy `firmware-pi4.yaml`, for example to
-`config/kiosk.yaml`, and run `./build.sh kiosk`. The file name (lowercase letters, digits and
-`-`) becomes the name of the image, the hostname, and the identity for updates: a `kiosk`
-device refuses updates for `firmware-pi4`. **Do not rename a configuration that is in use.**
+Each directory in `config/` with a `config.yaml` is one product:
 
-A configuration selects the board, extra layers such as the screen, and the containers. It
-can override any setting of `config/include/common.yaml`, which all of them share.
+```
+config/
+  firmware-pi4/    config.yaml, VERSION, build-number, own files
+  firmware-pi5/    ...
+  shared/          settings and containers used by several products
+  keys/            private keys, not in git
+```
+
+To add a product, copy a directory, for example to `config/kiosk`, delete `build-number` in
+it and run `./build.sh kiosk`. The directory name (lowercase letters, digits and `-`)
+becomes the name of the image, the hostname, and the identity for updates: a `kiosk` device
+refuses updates for `firmware-pi4`. **Do not rename a configuration that is in use.**
+
+`config.yaml` selects the board, extra layers such as the screen, and the containers. It
+includes `shared/common.yaml` and can override any of its settings. All paths in it start in
+`config/`. You can add more shared files and include several:
+
+```yaml
+include:
+  - shared/common.yaml
+  - shared/kiosk-screen.yaml
+```
+
+After a change in `shared/`, build and publish all products that use it.
 
 ### Version numbers
 
-The version is the number in the file `VERSION`, such as `0.6`, followed by a build number:
-`0.6.12`. Every build gets the next number, so devices accept every new build as newer.
-Change `VERSION` by hand for a new release; it must never go down.
+Each product has its own version: the number in its file `VERSION`, such as `0.6`, followed
+by its build number: `0.6.12`. Every build gets the next number, so devices accept every new
+build as newer. Change `VERSION` by hand for a new release; it must never go down.
 
-The last build number is in `config/build-number`, which git ignores. If it is lost, or if
-you build on another computer, set the number yourself, higher than any before:
+The last build number is in `build-number` next to it, which git ignores. If it is lost, or
+if you build on another computer, set the number yourself, higher than any before:
 
 ```sh
 BUILD_NUMBER=40 ./build.sh firmware-pi4
@@ -69,17 +89,17 @@ BUILD_NUMBER=40 ./build.sh firmware-pi4
 
 ### Containers
 
-Each file in `containers/` describes one or more containers as a normal Docker Compose file.
-A configuration lists the files it wants, without `.yaml`:
+Containers are described by normal Docker Compose files, with one or more services each.
+`config.yaml` gives each file a name (`a-z`, `0-9` and `_`):
 
 ```yaml
 containers:
-  - web
-  - database
+  web: shared/containers/web.yaml
+  kiosk: firmware-pi4/containers/kiosk.yaml
 ```
 
 ```yaml
-# containers/web.yaml
+# config/shared/containers/web.yaml
 services:
   web:
     image: registry.example.com/web:1
@@ -88,12 +108,15 @@ services:
     healthcheck: ...
 ```
 
+Containers listed in an included file are inherited. To replace one, use the same name; to
+leave it out, give it an empty value: `web: ""`.
+
 The build downloads the current image of each container and puts it into the SD card image
 and into the update. Devices therefore need no registry, and no internet on the first boot.
 
 - **Update a container:** build again. A tag like `web:1` gives the newest image with that
   tag; to stay on one image, add its digest (`web:1@sha256:...`).
-- **Add or remove a container:** change the list, then build again.
+- **Add or remove a container:** change `config.yaml`, then build again.
 - **Build only the containers**, in seconds instead of minutes:
   `./build.sh firmware-pi4 containers`.
 
@@ -143,7 +166,7 @@ ssh -i config/keys/id_ed25519 admin@<address>
 
 ### Screen
 
-`config/firmware-pi4.yaml` includes the layer `lcd-1024x600`, which sets a fixed mode on
+`config/firmware-pi4/config.yaml` includes the layer `lcd-1024x600`, which sets a fixed mode on
 both HDMI ports. **Remove it if the device has a different screen.**
 
 It is needed for panels that only offer a mode with odd horizontal timings. The Pi 4 cannot
@@ -190,21 +213,31 @@ rollback can only be tested on a real Pi.
 
 There are two kinds of updates, both signed: the **system** (RAUC bundle, A/B slots) and
 the **containers**. Devices look for them every night on the server set in
-`config/include/common.yaml`:
+`config/shared/common.yaml`: for the system between 03:00 and 04:00, for the containers
+between 04:30 and 05:30.
 
-| On the server | From the build | Checked |
-|---|---|---|
-| `firmware-pi4.raucb` | `firmware-pi4-<version>.raucb` | 03:00 to 04:00 |
-| `firmware-pi4.app` | `firmware-pi4-<version>.app` | 04:30 to 05:30 |
-| `containers/` | all files in `containers/` | with the `.app` file |
+To prepare the files for the server:
 
-The names on the server have no version, so that devices always find the newest one. Make
-them symbolic links to the versioned files, or rename the files. Copy `containers/` first,
-then change the `.app` file. The files in `containers/` are named after their content, so
-all configurations and versions can share one directory.
+```sh
+./publish.sh firmware-pi4   # or all
+```
 
-Any web server will do, if it supports range requests. To use other addresses on a single
-device, write them to `/mnt/storage0/config/update-url` and `app-url`. To check at once, run
+This puts the newest system and the newest containers into `build/publish/`:
+
+```
+firmware-pi4/latest                              the current versions
+firmware-pi4/0.6.12/firmware-pi4-0.6.12.raucb
+firmware-pi4/0.6.14/firmware-pi4-0.6.14.app
+firmware-pi4/0.6.14/containers/
+```
+
+Copy it to the server, **the version directories first and `latest` last**, so that devices
+never look for a file that is not there yet. Keep older versions for a few days: a device
+may still be downloading one. `latest` is not signed, because devices verify the update
+itself and refuse older ones.
+
+Any web server will do, if it supports range requests. To use another server for a single
+device, write its address to `/mnt/storage0/config/update-server`. To check at once, run
 `sudo firmware-update check` or `sudo firmware-app check`.
 
 **The generated signing key is for development only.** Anyone who has it can install

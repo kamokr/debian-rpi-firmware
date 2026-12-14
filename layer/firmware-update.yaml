@@ -3,7 +3,7 @@
 # X-Env-Layer-Category: firmware
 # X-Env-Layer-Desc: Signed system updates with RAUC, installed into the unused A/B
 #  slot and started for a trial.
-# X-Env-Layer-Version: 0.1.0
+# X-Env-Layer-Version: 0.2.0
 # X-Env-Layer-Requires: firmware-slots
 #
 # X-Env-VarRequires: IGconf_image_name,IGconf_image_version
@@ -16,26 +16,28 @@
 # X-Env-Var-keyring-Valid: string
 # X-Env-Var-keyring-Set: y
 #
-# X-Env-Var-url:
-# X-Env-Var-url-Desc: Address of the update bundle that devices check once a day.
-#  Empty for no automatic updates. /mnt/storage0/config/update-url on the device
-#  takes precedence.
-# X-Env-Var-url-Required: n
-# X-Env-Var-url-Valid: string-or-empty
-# X-Env-Var-url-Set: y
+# X-Env-Var-server:
+# X-Env-Var-server-Desc: Address of the server where devices look for updates once
+#  a day. Empty for no automatic updates. /mnt/storage0/config/update-server on the
+#  device takes precedence.
+# X-Env-Var-server-Required: n
+# X-Env-Var-server-Valid: string-or-empty
+# X-Env-Var-server-Set: y
 # METAEND
 ---
 mmdebstrap:
   packages:
     - rauc
     - rauc-service
+    - wget
+    - ca-certificates
   customize-hooks:
     - |-
       set -eu
       install -D -m 0644 "$IGconf_fwupdate_keyring" "$1/etc/rauc/keyring.pem"
-      if [ -n "${IGconf_fwupdate_url:-}" ]; then
+      if [ -n "${IGconf_fwupdate_server:-}" ]; then
          mkdir -p "$1/etc/firmware"
-         echo "$IGconf_fwupdate_url" > "$1/etc/firmware/update-url"
+         echo "$IGconf_fwupdate_server" > "$1/etc/firmware/update-server"
       fi
       cat > "$1/etc/rauc/system.conf" <<EOF
       [system]

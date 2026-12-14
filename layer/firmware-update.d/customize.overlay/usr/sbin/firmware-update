@@ -1,6 +1,6 @@
 #!/bin/bash
 # Install a signed system update and start it for a trial.
-#   check              install the bundle at the configured address if it is newer
+#   check              install the newest system from the update server if it is newer
 #   install <source>   install this bundle (file or http(s) address), if not older
 set -euo pipefail
 
@@ -19,19 +19,19 @@ install)
 	firmware-slot try
 	;;
 check)
-	for file in /mnt/storage0/config/update-url /etc/firmware/update-url; do
-		[[ ! -s $file ]] || { url=$(<"$file"); break; }
-	done
-	[[ -n "${url:-}" ]] || die "no update address configured"
+	latest=$(/usr/libexec/firmware-latest system)
+	read -r available url <<< "$latest"
+	running=$(. /etc/os-release; echo "$IMAGE_VERSION")
+	if [[ -z "$available" ]] || ! newer "$available" "$(core "$running")"; then
+		echo "Up to date: running $running, available ${available:-none}"
+		exit 0
+	fi
+	url+=.raucb
 
 	# Downloads and verifies only the signed description of the bundle
 	info=$(rauc info --output-format=shell "$url") || die "cannot read $url"
 	version=$(sed -n "s/^RAUC_MF_VERSION='\(.*\)'$/\1/p" <<< "$info")
-	running=$(. /etc/os-release; echo "$IMAGE_VERSION")
-	if ! newer "$(core "$version")" "$(core "$running")"; then
-		echo "Up to date: running $running, available ${version:-unknown}"
-		exit 0
-	fi
+	[[ "$(core "$version")" == "$available" ]] || die "$url contains version ${version:-unknown}"
 
 	# A version that keeps failing its trial must not restart the device forever
 	attempts=0

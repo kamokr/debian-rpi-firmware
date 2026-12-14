@@ -28,7 +28,7 @@ case "$MODE" in
 	clean) rm -f "$DISK"; exit 0 ;;
 	*) die "$USAGE" ;;
 esac
-grep -qE '^ *layer: rpi4( |$)' "$DIR/config/$CONFIG.yaml" || die "QEMU can only run Pi 4 images"
+[[ "$(settings "$CONFIG")" == *'IGconf_device_layer="rpi4"'* ]] || die "QEMU can only run Pi 4 images"
 
 for tool in qemu-system-aarch64 base64 dtc fdtoverlay partx mcopy mtype; do
 	command -v "$tool" >/dev/null || die "$tool not found, see Requirements in README.md"

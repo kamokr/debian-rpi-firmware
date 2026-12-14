@@ -27,7 +27,7 @@ slot() { remote 'sudo firmware-slot status' | sed -n "s/^$1: *//p"; }
 upload() {
 	step "Copying $(basename "$2")"
 	tar -C "$1" -cf - "${@:2}" |
-		remote "sudo rm -rf $REMOTE && sudo mkdir -p $REMOTE && sudo tar -C $REMOTE --no-same-owner -xf -"
+		remote "sudo rm -rf $REMOTE && sudo mkdir -p $REMOTE && sudo tar -C $REMOTE --no-same-owner -xmf -"
 }
 install() {   # <command>
 	remote "sudo $1; result=\$?; sudo rm -rf $REMOTE; exit \$result"
@@ -64,6 +64,6 @@ update_containers() {
 }
 
 [[ "$WHAT" == containers ]] || update_system
-# "all" also works for a configuration that never had containers
-[[ "$WHAT" == system ]] || { [[ "$WHAT" == all ]] && ! compgen -G "$BUILD/$CONFIG/*/*.app" >/dev/null; } ||
+if [[ "$WHAT" == containers ]] || { [[ "$WHAT" == all ]] && has_containers "$CONFIG"; }; then
 	update_containers
+fi

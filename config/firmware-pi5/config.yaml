@@ -1,0 +1,9 @@
+# Raspberry Pi 5. See firmware-pi4/config.yaml for how to add a configuration.
+include:
+  file: shared/common.yaml     # paths start in config/
+
+device:
+  layer: rpi5                  # uses the v8 kernel (4K pages)
+
+containers:
+  test_web: shared/containers/test-web.yaml

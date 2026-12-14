@@ -1,5 +1,5 @@
-# Settings shared by all configurations. Not a configuration itself: build one of
-# the files in config/, which include this one and select the board.
+# Settings shared by the configurations, which include this file and select the
+# board. They can override every setting.
 
 # Order matters: the board (device) must come before the disk layout (image), or
 # the board's placeholder root= overrides the A/B one on the kernel command line.
@@ -30,10 +30,6 @@ layer:
   update: firmware-update
   app: firmware-app
 
-# Where devices look for updates. The image name is the name of the configuration,
-# so each one has its own updates.
+# Where devices look for updates, in a directory named after their configuration
 fwupdate:
-  url: https://repo.lanteq.pl/firmware/${IGconf_image_name}.raucb
-
-fwapp:
-  url: https://repo.lanteq.pl/firmware/${IGconf_image_name}.app
+  server: https://repo.lanteq.pl/firmware

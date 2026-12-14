@@ -1,7 +1,7 @@
 [Unit]
 Description=Check for a system update
-ConditionPathExists=|/mnt/storage0/config/update-url
-ConditionPathExists=|/etc/firmware/update-url
+ConditionPathExists=|/mnt/storage0/config/update-server
+ConditionPathExists=|/etc/firmware/update-server
 RequiresMountsFor=/mnt/storage0
 
 [Service]

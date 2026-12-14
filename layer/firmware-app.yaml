@@ -8,14 +8,6 @@
 #
 # X-Env-VarPrefix: fwapp
 #
-# X-Env-Var-url:
-# X-Env-Var-url-Desc: Address of the signed app file that devices check once a day.
-#  Empty for no automatic updates. /mnt/storage0/config/app-url on the device
-#  takes precedence.
-# X-Env-Var-url-Required: n
-# X-Env-Var-url-Valid: string-or-empty
-# X-Env-Var-url-Set: y
-#
 # X-Env-Var-preload:
 # X-Env-Var-preload-Desc: Directory with the signed app file and its images, which
 #  the device installs on its first boot. Passed in by build.sh.
@@ -27,15 +19,7 @@
 mmdebstrap:
   packages:
     - openssl
-    - wget
-    - ca-certificates
   customize-hooks:
-    - |-
-      set -eu
-      if [ -n "${IGconf_fwapp_url:-}" ]; then
-         mkdir -p "$1/etc/firmware"
-         echo "$IGconf_fwapp_url" > "$1/etc/firmware/app-url"
-      fi
     - |-
       # On storage0, not in the slots: updates do not contain it
       set -eu
