@@ -13,3 +13,4 @@ layer:
 
 containers:
   test_web: shared/containers/test-web.yaml
+  test_app: ../../test-app     # next to this repository, with its own build.sh

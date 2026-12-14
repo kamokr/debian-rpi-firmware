@@ -90,12 +90,14 @@ BUILD_NUMBER=40 ./build.sh firmware-pi4
 ### Containers
 
 Containers are described by normal Docker Compose files, with one or more services each.
-`config.yaml` gives each file a name (`a-z`, `0-9` and `_`):
+`config.yaml` lists them, each with a name (`a-z`, `0-9` and `_`). An entry is either a
+Compose file, whose images come from a registry, or the directory of an
+[app with its own images](#apps-with-their-own-images):
 
 ```yaml
 containers:
   web: shared/containers/web.yaml
-  kiosk: firmware-pi4/containers/kiosk.yaml
+  kiosk: ../../kiosk-app          # a directory next to this repository
 ```
 
 ```yaml
@@ -120,10 +122,39 @@ and into the update. Devices therefore need no registry, and no internet on the 
 - **Build only the containers**, in seconds instead of minutes:
   `./build.sh firmware-pi4 containers`.
 
-For a private registry, run `podman login` first. An image built on this computer works too:
-build it with `podman build --platform linux/arm64 -t web .` and use `image: localhost/web`.
-`build:`, `env_file:` and bind mounts of files next to the Compose file are not supported,
-because only the Compose file and the images reach the device.
+For a private registry, run `podman login` first.
+
+Only the Compose file and the images reach the device. The build therefore refuses `build:`,
+`env_file:` and mounts of files next to the Compose file. Put such files into the image.
+
+#### Apps with their own images
+
+An app can be developed and built in its own directory, outside this repository. This build
+system only needs two things in it:
+
+```
+kiosk-app/
+  docker-compose.yml          or compose.yaml
+  kiosk-arm64.tar.gz          the images, saved with "podman save" or "docker save"
+  Dockerfile, build.sh, ...   not used here
+```
+
+```sh
+podman build --format docker --platform linux/arm64 -t docker.io/library/kiosk:1.0 .
+podman save --format docker-archive docker.io/library/kiosk:1.0 | gzip > kiosk-arm64.tar.gz
+```
+
+**`build.sh` here does not build the app.** After a change, first build the app in its
+directory, then run `./build.sh <config>` to make the update.
+
+The name in `image:` must be the one the image was saved with (`kiosk:1.0`); the build stops
+if they differ. There can be several images, each as `.tar` or `.tar.gz`. Files for other
+processors are ignored. Images that are not in the directory, such as a database, are
+downloaded as usual; with `pull_policy: never` the build stops instead.
+
+Service names must be unique across all apps of a configuration, so prefer `kiosk` to `app`.
+
+#### On the device
 
 All containers of a configuration are updated together, as one version, but only those that
 changed are restarted. A device keeps its last containers if a configuration no longer
