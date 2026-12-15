@@ -438,6 +438,11 @@ After the trial, a failed check is only logged. A new version must be able to sh
 Docker's data and `/mnt/storage0` with the old one, because a rollback does not undo
 changes made there.
 
+Docker stores images with the `overlay2` driver, not in containerd's image store, so
+that each image is written to the card once. Systems built before this change used
+containerd's store: their images are not visible to the new system, so **write a new card
+for such a device instead of updating it**.
+
 ## Commands on the device
 
 All of them need root, so run them with `sudo`.
