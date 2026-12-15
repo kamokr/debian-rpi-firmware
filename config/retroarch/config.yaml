@@ -1,0 +1,15 @@
+# RetroArch on a Raspberry Pi 4 with a Waveshare 7inch HDMI LCD (C).
+include:
+  file: shared/common.yaml     # paths start in config/
+
+device:
+  layer: rpi4                  # uses the v8 kernel (4K pages)
+
+layer:
+  # Remove if the device has a different screen
+  lcd: waveshare-7inch-HDMI-LCD-C-1024x600
+
+containers:
+  # Next to this repository, with its own build.sh. It uses the whole screen, so do not
+  # add another app that draws on it.
+  retroarch: ../../retroarch-app
