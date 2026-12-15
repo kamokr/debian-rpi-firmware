@@ -202,6 +202,70 @@ All containers of a configuration are updated together, as one version, but only
 changed are restarted. A device keeps its last containers if a configuration no longer
 lists any.
 
+#### How the containers reach the device
+
+The build uses Podman, the device uses Docker. In between, every image travels as a plain
+file that any version of either can load.
+
+**Build** (`lib/containers.py`, then `build.sh`):
+
+1. **One Compose file per entry.** Each entry under `containers:`, including inherited ones,
+   gives one Compose file: the file itself, or the single Compose file in an app's
+   directory. An app's saved images must be **docker-archive** files (`docker save`, or
+   `podman save --format docker-archive`); OCI archives are refused.
+2. **One Compose file for the device.** The entries' files are merged into one. Volumes and
+   networks may appear in several files if they are identical, so containers can share them;
+   a service may not.
+3. **Images into Podman.** An image from a registry is pulled for `linux/arm64`: the
+   registry's index lists one manifest per platform, and only the arm64 one's compressed
+   layers are downloaded. An app's saved image is loaded into a separate, temporary store,
+   so that it does not replace an image of the same name on the build computer.
+4. **Images saved again, all the same way.** Each image is renamed to
+   `firmware.local/<name>:<first 12 characters of its ID>`. The ID is the checksum of the
+   image's configuration, so the name changes with the content and a new version never
+   replaces an image the old one still uses. The image is saved as a docker-archive:
+   `manifest.json`, the image configuration and one uncompressed tar per layer. That tar is
+   compressed with gzip, without file name or time, so the same image always gives the same
+   file, and named after its SHA-256: `containers/<sha256>.tar.gz`. Registry indexes,
+   compressed layers and digests are not kept; `compose.yaml` keeps the source as a note.
+5. **`compose.yaml`.** It lists each image with its name, the checksum of its file and its
+   source (`x-app-images`), and points every service to its renamed image with
+   `pull_policy: never`, so the device never asks a registry.
+6. **The `.app` file.** `compose.yaml`, signed with `openssl cms` (CMS in DER form). The
+   images are not signed themselves, but their checksums are in the signed file.
+7. **The SD card image** gets the `.app` file and `containers/` in
+   `/mnt/storage0/firmware/app/preload/`. `./build.sh <config> containers` skips this step.
+
+**First boot:**
+
+1. Docker starts with the `overlay2` storage driver. Its data, `/var/lib/docker`, is on
+   storage0 and shared by both slots.
+2. `firmware-app start` finds no installed app and installs the one in `preload/`: it checks
+   the signature and the configuration name, checks each image file against its checksum and
+   runs `docker load` on it where it is.
+3. `docker load` checks each layer against the image configuration and unpacks it into
+   `/var/lib/docker/overlay2/`, skipping layers it already has. From here on the image
+   exists only in Docker's own storage, which depends on the Docker version but is never
+   copied anywhere.
+4. `docker compose up --wait` starts the containers. When they run, or are healthy if they
+   have a `healthcheck`, the file is saved as `/mnt/storage0/firmware/app/compose.yaml`,
+   `preload/` is deleted and unused images are removed. Later boots only start the containers
+   again.
+
+**Update** (nightly from the server, or with `./update.sh <address> <config> containers`):
+
+1. The device gets the `.app` file, from `<server>/<config>/<version>/` or from the upload
+   over SSH, and checks it like on the first boot.
+2. It loads only the images it does not have, by name. An unchanged image is not even
+   downloaded; a changed image is downloaded whole, even if only one layer changed.
+3. `docker compose up --wait` with the new file restarts only the containers that changed.
+   If they do not become healthy, the old file is started again; its images are still there.
+   See [Containers on the device](#containers-on-the-device).
+
+A system update does not touch the containers: the new system finds Docker's data as the old
+one left it. A system with a different way of storing images, such as an older build that
+used containerd's image store, cannot see them; see [Health check](#health-check).
+
 ## Run on a real Pi
 
 **Update the Pi's bootloader first.** A/B slots need a recent one, and the image does not
