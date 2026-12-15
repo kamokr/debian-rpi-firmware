@@ -11,8 +11,9 @@ OnFailure=firmware-rollback.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/firmware-app start
-# The first start also loads the images from the card
-TimeoutStartSec=15min
+# The first start also loads the images from the card: minutes on a real Pi, more
+# for a large app on a slow card. A trial boot has its own limit of 5 minutes.
+TimeoutStartSec=60min
 
 [Install]
 RequiredBy=boot-complete.target

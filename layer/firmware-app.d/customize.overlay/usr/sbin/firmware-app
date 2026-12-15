@@ -43,14 +43,19 @@ fetch() {
 # Get the images that the device does not have yet. The signed app file contains
 # their checksums.
 load_images() {
-	local name sum
+	local name sum file
 	while read -r name sum _; do
 		! docker image inspect "$name" >/dev/null 2>&1 || continue
 		echo "Loading $name"
-		download "$(dirname "$source")/containers/$sum.tar.gz" "$work/image"
-		[[ $(sha256sum < "$work/image") == "$sum  -" ]] || die "$name is damaged"
-		docker load --quiet --input "$work/image" >/dev/null
-		rm "$work/image"
+		file="$(dirname "$source")/containers/$sum.tar.gz"
+		case "$file" in
+			# A local file is used where it is: a copy would cost the card a full write
+			http://*|https://*) download "$file" "$work/image"; file=$work/image ;;
+			*) [[ -f $file ]] || die "$file not found" ;;
+		esac
+		[[ $(sha256sum < "$file") == "$sum  -" ]] || die "$name is damaged"
+		docker load --quiet --input "$file" >/dev/null
+		rm -f "$work/image"
 	done < <(sed -n 's/^- \(firmware\.local\/.*\)/\1/p' "$work/compose.yaml")
 }
 
