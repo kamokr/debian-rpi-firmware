@@ -8,3 +8,4 @@
 /build/
 # Output of older versions of build.sh
 /data/
+debian-rpi-firmware.code-workspace
