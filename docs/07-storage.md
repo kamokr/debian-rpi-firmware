@@ -55,6 +55,11 @@ WantedBy=mnt-storage1.mount
 It starts when the disk is mounted, never starts without it, and stops if the disk
 is removed.
 
+> **Warning:** while such a container is stopped, it does not exist, so an app update deletes
+> its image along with the old ones (see [6.3](06-updates.md#63-app-updates)). Use such a unit
+> only for an image that the device can download again from a registry; otherwise the
+> container cannot start after the next app update.
+
 ## 7.3 Power cuts
 
 The filesystems recover by themselves at the next boot, but data an app has not

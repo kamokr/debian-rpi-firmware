@@ -93,7 +93,23 @@ not healthy within 2 minutes, it starts the old version again; after three faile
 it stops trying. Without a `healthcheck`, a container counts as healthy as soon as it runs;
 see [4.3 Health checks](04-apps.md#43-health-checks).
 
-Named volumes are kept across updates. The command for the containers is
+**Old images are removed** after every successful update (`docker image prune --all`):
+every image that no container uses is deleted. Until the switch, the images of both versions
+are on the card, so an update needs free space for the changed images twice. Docker's quota
+keeps 512 MB of storage0 free in any case, so an update that does not fit fails instead of
+filling the card. After a failed update, the new images stay until the next successful one;
+further attempts at the same version reuse them.
+
+> **Warning:** the cleanup deletes the image of **every** container that does not exist at
+> that moment, not only the app's. A container started outside the app's Compose file, for
+> example by a systemd unit with `docker run --rm` (see
+> [7.2](07-storage.md#72-storage1-to-storage9-optional-disks)), loses its image if an update
+> runs while it is stopped, and the device has no registry to get it back from. Keep all
+> containers in the app's Compose files.
+
+Named volumes are kept across updates, also those of services that no longer exist: their
+data is never deleted automatically. Remove such a volume by hand with `docker volume rm`.
+The command for the containers is
 [firmware-app](08-device-commands.md#83-firmware-app). How the files travel is described in
 [4.4](04-apps.md#44-how-the-containers-reach-the-device).
 
