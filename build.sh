@@ -33,7 +33,7 @@ fi
 COUNTER="$DIR/config/$CONFIG/build-number"
 ONLY_CONTAINERS="${2:-}"
 for tool in git ssh-keygen openssl python3 mmdebstrap podman newuidmap rauc mksquashfs; do
-	command -v "$tool" >/dev/null || die "$tool not found, see Requirements in README.md"
+	command -v "$tool" >/dev/null || die "$tool not found, see docs/02-build.md"
 done
 
 mkdir -p "$WORK" "$BUILD/$CONFIG"
