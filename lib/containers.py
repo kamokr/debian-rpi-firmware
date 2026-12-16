@@ -4,7 +4,8 @@
 usage: containers.py <config> <version> <output directory> <source>...
 
 A source is a Compose file, whose images are downloaded, or the directory of an app
-with a Compose file and the images it needs, saved as *.tar or *.tar.gz.
+with a Compose file and the images it needs, saved as *.tar or *.tar.gz in the
+docker-archive or the OCI format.
 
 Writes compose.yaml and, for each image, containers/<sha256>.tar.gz. The Compose
 file lists these files with their checksums, so signing it covers the images too.
@@ -19,6 +20,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
 
@@ -106,31 +108,86 @@ def merge(files):
     return merged
 
 
+class Saved(NamedTuple):
+    """An image in a file: ref is None in a docker-archive, else its name in the OCI archive"""
+    file: Path
+    ref: str | None
+
+    def __str__(self):
+        return str(self.file)
+
+
+INDEX_TYPES = ("application/vnd.oci.image.index.v1+json",
+               "application/vnd.docker.distribution.manifest.list.v2+json")
+
+
+def read_json(tar, name):
+    """A JSON file in an archive, also if the archive names it ./name"""
+    member = tar.getmember(name) if name in tar.getnames() else tar.getmember(f"./{name}")
+    return json.load(tar.extractfile(member))
+
+
+def docker_images(tar):
+    """(names, architecture, reference) of each image in a docker-archive"""
+    for image in read_json(tar, "manifest.json"):
+        architecture = read_json(tar, image["Config"])["architecture"]
+        yield image.get("RepoTags") or [], [architecture], None
+
+
+def oci_images(tar):
+    """(names, architectures, reference) of each image in an OCI archive. An entry can
+    be an index with one image per platform."""
+    def blob(digest):
+        return read_json(tar, "blobs/" + digest.replace(":", "/", 1))
+
+    entries = read_json(tar, "index.json").get("manifests") or []
+    for entry in entries:
+        annotations = entry.get("annotations") or {}
+        ref = annotations.get("org.opencontainers.image.ref.name")
+        # Podman puts the full name into ref.name; Docker and BuildKit only the tag,
+        # with the full name in their own annotation
+        name = annotations.get("io.containerd.image.name")
+        if not name and ref and ("/" in ref or ":" in ref):
+            name = ref
+        if entry.get("mediaType") in INDEX_TYPES:
+            platforms = [m.get("platform") or {} for m in blob(entry["digest"]).get("manifests") or []]
+            architectures = [p.get("architecture") for p in platforms if p.get("os", "linux") == "linux"]
+        else:
+            architectures = [blob(blob(entry["digest"])["config"]["digest"]).get("architecture")]
+        # Without a reference, the archive must hold just this image
+        if not ref and len(entries) > 1:
+            raise ValueError(f"{name or 'an image'} has no reference name, and there are several")
+        yield [name] if name else [], architectures, ref or ""
+
+
 def saved_images(directory):
-    """The arm64 images saved in an app's directory: full name -> file"""
+    """The arm64 images saved in an app's directory: full name -> Saved"""
     found = {}
     for file in sorted([*directory.glob("*.tar"), *directory.glob("*.tar.gz")]):
         try:
             with tarfile.open(file) as tar:
-                names = tar.getnames()
-                manifest = json.load(tar.extractfile("manifest.json")) if "manifest.json" in names else []
-                architectures = [json.load(tar.extractfile(i["Config"]))["architecture"] for i in manifest]
-        except (OSError, EOFError, KeyError, ValueError, tarfile.TarError) as error:
+                names = {n.removeprefix("./") for n in tar.getnames()}
+                # Docker 25 and later writes both formats; the docker-archive one suffices
+                if "manifest.json" in names:
+                    images = list(docker_images(tar))
+                elif "index.json" in names and "oci-layout" in names:
+                    images = list(oci_images(tar))
+                else:
+                    images = []
+        except (OSError, EOFError, KeyError, ValueError, TypeError, tarfile.TarError) as error:
             die(f"cannot read {file}: {error}")
-        if not manifest and "oci-layout" in names:
-            die(f"{file} is an OCI archive; save it with podman save --format docker-archive")
-        if not manifest:
+        if not images:
             print(f"{file}: not a saved image, ignored")
-        for image, architecture in zip(manifest, architectures):
-            if architecture != "arm64":
-                print(f"{file}: for {architecture}, ignored")
+        for tags, architectures, ref in images:
+            if "arm64" not in architectures:
+                print(f"{file}: for {', '.join(map(str, architectures))}, ignored")
                 continue
-            if not image.get("RepoTags"):
+            if not tags:
                 die(f"{file} contains an image without a name; save it by name, not by ID")
-            for tag in image["RepoTags"]:
+            for tag in tags:
                 if full_name(tag) in found:
                     die(f"{tag} is in {found[full_name(tag)]} and in {file}")
-                found[full_name(tag)] = file
+                found[full_name(tag)] = Saved(file, ref)
     return found
 
 
@@ -156,9 +213,10 @@ def open_source(source):
     return files[0], saved
 
 
-def pack(podman, image, outdir, origin=None):
-    """Save an image for the device; returns its name there, checksum and source."""
-    info = json.loads(podman("image", "inspect", image))[0]
+def pack(podman, image, outdir, origin=None, ref=None):
+    """Save an image for the device; returns its name there, checksum, source and
+    whether it has a health check. ref finds the image in Podman, if not by its name."""
+    info = json.loads(podman("image", "inspect", ref or image))[0]
     if info["Architecture"] != "arm64":
         die(f"{image} is for {info['Architecture']}, not arm64")
     base = re.split("[:@]", image.rsplit("/", 1)[-1])[0]
@@ -181,7 +239,8 @@ def pack(podman, image, outdir, origin=None):
     packed.rename(file)
     origin = origin or (info.get("RepoDigests") or [info["Id"]])[0]
     print(f"{image}: {name}, {file.stat().st_size / 1e6:.1f} MB", flush=True)
-    return name, checksum, origin
+    test = (info.get("Healthcheck") or {}).get("Test") or ["NONE"]
+    return name, checksum, origin, test[0] != "NONE"
 
 
 def download(image, outdir):
@@ -192,13 +251,20 @@ def download(image, outdir):
     return pack(podman, image, outdir)
 
 
-def unpack(image, file, outdir):
+def unpack(image, saved, outdir):
+    file = saved.file
     # In a separate store: loading into the normal one would replace an image of the
     # same name there, which may be newer
     with tempfile.TemporaryDirectory(dir=outdir.parent, ignore_cleanup_errors=True) as store:
         podman = Podman(store)
-        podman("load", "--quiet", "--input", str(file))
-        result = pack(podman, image, outdir, f"{file.name}:{image}")
+        if saved.ref is None:
+            podman("load", "--quiet", "--input", str(file))
+            ref = None
+        else:
+            # pull rather than load: it picks the arm64 image of a multi-platform index
+            source = f"oci-archive:{file}" + (f":{saved.ref}" if saved.ref else "")
+            ref = podman("pull", "--quiet", "--platform", "linux/arm64", source).split()[-1]
+        result = pack(podman, image, outdir, f"{file.name}:{image}", ref)
         # The unpacked files belong to other user IDs
         subprocess.run(["podman", "unshare", "rm", "-rf", f"{store}/root", f"{store}/run"], check=True)
     return result
@@ -223,15 +289,17 @@ def main():
             die(f"service '{name}' needs 'image:' and no 'build:'")
         image = full_name(service["image"])
         if image not in images:
-            file = saved.get(image)
             outdir = out / "containers"
-            images[image] = unpack(image, file, outdir) if file else download(image, outdir)
+            images[image] = unpack(image, saved[image], outdir) if image in saved else download(image, outdir)
         service["image"] = images[image][0]
         service["pull_policy"] = "never"
+        check = service.get("healthcheck")
+        if not (check or images[image][3]) or check and (check.get("disable") or check.get("test") in (["NONE"], "NONE")):
+            print(f"warning: service '{name}' has no health check: it counts as healthy as soon as it runs")
 
     # firmware-app on the device reads these lines without a YAML parser
     lines = [f"x-app-config: {config}", f"x-app-version: {version}", "# name on the device, checksum of the file, source"]
-    lines += ["x-app-images:", *(f"- {' '.join(image)}" for image in images.values()), ""]
+    lines += ["x-app-images:", *(f"- {' '.join(image[:3])}" for image in images.values()), ""]
     body = yaml.safe_dump(compose, sort_keys=False, width=float("inf"), allow_unicode=True)
     (out / "compose.yaml").write_text("\n".join(lines) + "\n" + body)
 

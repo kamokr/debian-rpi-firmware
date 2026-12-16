@@ -190,9 +190,18 @@ podman save --format docker-archive docker.io/library/kiosk:1.0 | gzip > kiosk-a
 directory, then run `./build.sh <config>` to make the update.
 
 The name in `image:` must be the one the image was saved with (`kiosk:1.0`); the build stops
-if they differ. There can be several images, each as `.tar` or `.tar.gz`. Files for other
-processors are ignored. Images that are not in the directory, such as a database, are
-downloaded as usual; with `pull_policy: never` the build stops instead.
+if they differ. There can be several images, each as `.tar` or `.tar.gz`, saved as a
+docker-archive or as an OCI archive (`podman save --format oci-archive`,
+`docker buildx build --output type=oci`); an OCI archive may hold images for several
+processors. Files for other processors are ignored. Images that are not in the directory,
+such as a database, are downloaded as usual; with `pull_policy: never` the build stops
+instead.
+
+**Podman drops a Dockerfile's `HEALTHCHECK`** if the image is built with `--format oci`, and
+also if an image built with `--format docker` is saved with `--format oci-archive`. With
+Podman, build with `--format docker` and save with `--format docker-archive`, or put the
+health check into the Compose file, where it always works. The build warns about every
+service that has no health check.
 
 Service names must be unique across all apps of a configuration, so prefer `kiosk` to `app`.
 
@@ -211,8 +220,9 @@ file that any version of either can load.
 
 1. **One Compose file per entry.** Each entry under `containers:`, including inherited ones,
    gives one Compose file: the file itself, or the single Compose file in an app's
-   directory. An app's saved images must be **docker-archive** files (`docker save`, or
-   `podman save --format docker-archive`); OCI archives are refused.
+   directory. An app's saved images can be docker-archive files (`docker save`, or
+   `podman save --format docker-archive`) or OCI archives; from an OCI archive with images
+   for several processors, only the arm64 one is used.
 2. **One Compose file for the device.** The entries' files are merged into one. Volumes and
    networks may appear in several files if they are identical, so containers can share them;
    a service may not.
